@@ -13,7 +13,7 @@ import { currencyName, dateTime } from '../lib/format'
 import { LANGUAGES } from '../lib/language'
 import { defaultEmoji, groupMembers, nextColor } from '../lib/members'
 import type { MemberKind } from '../lib/model'
-import { CURRENCY_CATALOG, DEFAULT_BASE_CURRENCY, decimalsOf, parseSignedAmount } from '../lib/money'
+import { CURRENCY_CATALOG, DEFAULT_BASE_CURRENCY, decimalsOf, parseAmount, parseSignedAmount } from '../lib/money'
 import { MONTH_START_MAX, MONTH_START_MIN } from '../lib/month'
 import { checkImportFile, IMPORT_ACCEPT, restoreFromFile } from '../services/exchange'
 import { chooseMe, createMe, startFresh } from '../services/onboarding'
@@ -76,6 +76,7 @@ function FreshFlow() {
   const [monthStartDay, setMonthStartDay] = useState('1')
   const [balanceText, setBalanceText] = useState('')
   const [openingDate, setOpeningDate] = useState(today)
+  const [reserveText, setReserveText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -109,7 +110,8 @@ function FreshFlow() {
     const decimals = decimalsOf(baseCurrency)
     const hasBalance = balanceText.trim() !== ''
     const balance = hasBalance ? parseSignedAmount(balanceText, decimals) : 0
-    if (balance === null) return setError(t('household.invalidAmount'))
+    const reserveFund = reserveText.trim() === '' ? 0 : parseAmount(reserveText, decimals)
+    if (balance === null || reserveFund === null) return setError(t('household.invalidAmount'))
     setError(null)
     setBusy(true)
     try {
@@ -121,6 +123,7 @@ function FreshFlow() {
         openingBalance: balance,
         // Без залишку дата не потрібна: її можна вказати пізніше разом із залишком.
         openingDate: hasBalance ? openingDate || null : null,
+        reserveFund,
       })
     } catch {
       setError(t('common.saveFailed'))
@@ -289,6 +292,18 @@ function FreshFlow() {
           </Field>
           <Field label={t('household.openingDate')}>
             <input className="input" type="date" value={openingDate} onChange={(e) => setOpeningDate(e.target.value)} />
+          </Field>
+          <Field label={`${t('household.reserve')}, ${baseCurrency}`} hint={t('onboarding.reserveHint')}>
+            <TextInput
+              value={reserveText}
+              inputMode="decimal"
+              placeholder="0"
+              enterKeyHint="done"
+              onChange={(e) => setReserveText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
           </Field>
         </div>
         <div className="form-actions">

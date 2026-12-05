@@ -1,7 +1,9 @@
+import { balanceAt } from './balance'
 import { presetId, seedCategories } from './categories'
 import { addDays, daysInMonth, toIso, weekdayOf, type IsoDate } from './date'
 import {
   HOUSEHOLD_ID,
+  type BalanceCheck,
   type Household,
   type Kind,
   type Member,
@@ -35,6 +37,9 @@ export interface FakeData {
   /** Персонаж «хто я» для телефона, на якому відкриваються ці дані. */
   meId: string
 }
+
+/** Резервний фонд у вигаданих даних, у базовій валюті. */
+const RESERVE_FUND = 500_000
 
 /** Простий відтворюваний генератор випадкових чисел. */
 function mulberry32(seed: number): () => number {
@@ -87,6 +92,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
       openingBalance: 850_000,
       openingDate: startDate,
       monthStarts: [{ fromMonth: FIRST_MONTH, day: monthStartDay }],
+      reserveFund: [{ fromMonth: FIRST_MONTH, amount: RESERVE_FUND }],
     },
     stampAt(adam.id, setupTime),
     HOUSEHOLD_ID,
@@ -197,8 +203,25 @@ export function generateFakeData(options: FakeOptions): FakeData {
 
   transactions.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
 
+  /* ---------- Звірки залишку ---------- */
+  const balanceChecks: BalanceCheck[] = []
+  /** Звірка ввечері, після всіх записів дня: фактична сума відрізняється від записів на `delta`. */
+  const check = (date: IsoDate, delta: number, by: string, note = '') => {
+    if (date > today || date < startDate) return
+    const now = `${date}T22:30:00.000Z`
+    const expected = balanceAt(household, transactions, balanceChecks, { date, createdAt: now })
+    balanceChecks.push(createRecord<BalanceCheck>({ date, amount: expected + delta, note }, stampAt(by, now)))
+  }
+  // Раз на квартал: здебільшого бракує дрібних готівкових витрат, раз знайшлося зайве, раз усе збіглося.
+  for (let i = 2; i < months - 1; i += 3) {
+    const { year, month } = parseMonthKey(addMonths(firstMonth, i))
+    const delta = i === 5 ? int(20, 90) * 100 : i === 8 ? 0 : -(int(15, 140) * 100 + int(0, 99))
+    check(toIso(year, month, 25), delta, pick(adults), i === 5 ? 'повернули борг' : '')
+  }
+  check(addDays(today, -2), -(int(30, 90) * 100 + 33), adam.id, 'готівка')
+
   return {
-    tables: { members, categories, transactions, rates, household: [household] },
+    tables: { members, categories, transactions, rates, balanceChecks, household: [household] },
     meId: adam.id,
   }
 }

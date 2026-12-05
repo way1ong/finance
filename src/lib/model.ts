@@ -1,5 +1,6 @@
 import type { IsoDate } from './date'
 import type { MonthStartRule } from './month'
+import type { ReserveRule } from './reserve'
 
 /**
  * Модель даних: таблиці, що синхронізуються між телефонами.
@@ -14,7 +15,7 @@ export interface SyncFields {
   rev: string
   /** Версія, яку востаннє бачили обидва телефони; `null`, доки запис не пройшов імпорт. */
   baseRev: string | null
-  /** Час у UTC (ISO 8601), лише для показу. */
+  /** Час у UTC (ISO 8601). Для показу; `createdAt` ще й визначає, що було раніше в день звірки залишку. */
   createdAt: string
   updatedAt: string
   /** Персонаж, що створив запис: «хто я» на телефоні, де запис внесено. */
@@ -86,6 +87,18 @@ export interface Rate extends SyncFields {
   rate: string
 }
 
+/**
+ * Звірка залишку: скільки грошей було насправді в мить звірки. Різниця із залишком
+ * за записами ніде не зберігається: її щоразу рахує `balance.ts`.
+ */
+export interface BalanceCheck extends SyncFields {
+  /** День звірки за місцевим часом телефона. Мить звірки — `createdAt`. */
+  date: IsoDate
+  /** Фактична сума в мінімальних одиницях базової валюти; може бути від'ємною. */
+  amount: number
+  note: string
+}
+
 /** Спільні налаштування, один запис зі сталим `id`. */
 export interface Household extends SyncFields {
   baseCurrency: string
@@ -95,6 +108,8 @@ export interface Household extends SyncFields {
   /** Дата, з якої ведеться облік; `null` — рахуються всі записи. */
   openingDate: IsoDate | null
   monthStarts: MonthStartRule[]
+  /** Резервний фонд: сума, що має лишатися на балансі. Порожній список — фонду немає. */
+  reserveFund: ReserveRule[]
 }
 
 export const HOUSEHOLD_ID = 'household'
@@ -104,14 +119,15 @@ export interface Tables {
   categories: Category[]
   transactions: Transaction[]
   rates: Rate[]
+  balanceChecks: BalanceCheck[]
   household: Household[]
 }
 
-export const TABLE_NAMES = ['members', 'categories', 'transactions', 'rates', 'household'] as const
+export const TABLE_NAMES = ['members', 'categories', 'transactions', 'rates', 'balanceChecks', 'household'] as const
 export type TableName = (typeof TABLE_NAMES)[number]
 
 export function emptyTables(): Tables {
-  return { members: [], categories: [], transactions: [], rates: [], household: [] }
+  return { members: [], categories: [], transactions: [], rates: [], balanceChecks: [], household: [] }
 }
 
 /** Записи без видалених. */

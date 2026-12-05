@@ -18,7 +18,7 @@ import { TABLE_NAMES, type Tables } from '../lib/model'
  * Злиття за правилами з'явиться на етапі 2.
  */
 
-const SYNCED = [db.members, db.categories, db.transactions, db.rates, db.household] as const
+const SYNCED = [db.members, db.categories, db.transactions, db.rates, db.balanceChecks, db.household] as const
 
 /** Усі таблиці, що синхронізуються, разом із видаленими записами. */
 export async function readTables(): Promise<Tables> {
@@ -27,6 +27,7 @@ export async function readTables(): Promise<Tables> {
     categories: await db.categories.toArray(),
     transactions: await db.transactions.toArray(),
     rates: await db.rates.toArray(),
+    balanceChecks: await db.balanceChecks.toArray(),
     household: await db.household.toArray(),
   }))
 }
@@ -66,23 +67,27 @@ export type ExportOutcome = 'shared' | 'downloaded' | 'cancelled'
 
 /**
  * Віддає файл: системне меню «Поділитися», а де воно недоступне або не приймає
- * файл такого типу — завантаження.
+ * файл такого типу — завантаження. Бази не торкається: так само віддається
+ * копія перед оновленням даних, коли базу ще не можна відкривати.
  */
-export async function deliverExport(prepared: PreparedExport): Promise<ExportOutcome> {
+export async function deliverFile(prepared: PreparedExport): Promise<ExportOutcome> {
   const file = new File([prepared.text], prepared.name, { type: 'application/json' })
-  let outcome: ExportOutcome = 'downloaded'
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] })
-      outcome = 'shared'
+      return 'shared'
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return 'cancelled'
-      download(file)
     }
-  } else {
-    download(file)
   }
-  await setLocal('lastExportAt', prepared.exportedAt)
+  download(file)
+  return 'downloaded'
+}
+
+/** Віддає файл експорту й запам'ятовує час останнього експорту. */
+export async function deliverExport(prepared: PreparedExport): Promise<ExportOutcome> {
+  const outcome = await deliverFile(prepared)
+  if (outcome !== 'cancelled') await setLocal('lastExportAt', prepared.exportedAt)
   return outcome
 }
 

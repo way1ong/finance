@@ -6,11 +6,12 @@ import {
   reorder,
   type RemovalPlan,
 } from '../lib/categories'
-import type { IsoDate } from '../lib/date'
+import { isoOf, type IsoDate } from '../lib/date'
 import { RECORD_SCHEMAS } from '../lib/exchange'
 import { memberRemoval } from '../lib/members'
 import {
   HOUSEHOLD_ID,
+  type BalanceCheck,
   type Category,
   type Household,
   type Kind,
@@ -102,6 +103,56 @@ export async function deleteTransaction(id: string): Promise<void> {
   await db.transaction('rw', db.transactions, async () => {
     const existing = await db.transactions.get(id)
     if (existing) await db.transactions.put(deleteRecord(existing, stamp))
+  })
+}
+
+/* ---------- Звірка залишку ---------- */
+
+export interface BalanceCheckInput {
+  /** Скільки грошей є насправді, у мінімальних одиницях базової валюти. */
+  amount: number
+  note: string
+}
+
+/** Облік починається пізніше, ніж сьогодні: звірка з сьогоднішньою датою не діяла б. */
+export class CheckBeforeOpeningError extends Error {
+  constructor(public openingDate: IsoDate) {
+    super(`balance check before the opening date ${openingDate}`)
+    this.name = 'CheckBeforeOpeningError'
+  }
+}
+
+/**
+ * Нова звірка завжди про «зараз»: дата й час беруться з годинника телефона, заднім числом
+ * звірити не можна. У наявній звірці змінюються лише сума й примітка — мить звірки лишається.
+ */
+export async function saveBalanceCheck(input: BalanceCheckInput, id?: string): Promise<string> {
+  const stamp = await currentStamp()
+  return db.transaction('rw', db.balanceChecks, db.household, async () => {
+    const household = await db.household.get(HOUSEHOLD_ID)
+    if (!household) throw new Error('household is not set up')
+    const data = { amount: input.amount, note: input.note.trim() }
+    let record: BalanceCheck
+    if (id) {
+      const existing = await db.balanceChecks.get(id)
+      if (!existing) throw new Error(`balance check ${id} not found`)
+      record = updateRecord(existing, data, stamp)
+    } else {
+      const date = isoOf(new Date(stamp.now))
+      if (household.openingDate && date < household.openingDate) throw new CheckBeforeOpeningError(household.openingDate)
+      record = createRecord<BalanceCheck>({ ...data, date }, stamp)
+    }
+    await db.balanceChecks.put(checked('balanceChecks', record))
+    return record.id
+  })
+}
+
+/** Прибирає звірку: залишок знову рахується від попередньої, її незареєстровані зникають. */
+export async function deleteBalanceCheck(id: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.balanceChecks, async () => {
+    const existing = await db.balanceChecks.get(id)
+    if (existing) await db.balanceChecks.put(deleteRecord(existing, stamp))
   })
 }
 
@@ -279,7 +330,9 @@ export async function deleteRate(id: string): Promise<void> {
   })
 }
 
-export type HouseholdPatch = Partial<Pick<Household, 'currencies' | 'openingBalance' | 'openingDate' | 'monthStarts'>>
+export type HouseholdPatch = Partial<
+  Pick<Household, 'currencies' | 'openingBalance' | 'openingDate' | 'monthStarts' | 'reserveFund'>
+>
 
 /** Змінює спільні налаштування. Базова валюта не змінюється: у ній зафіксовані всі суми. */
 export async function updateHousehold(patch: HouseholdPatch): Promise<void> {

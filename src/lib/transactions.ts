@@ -1,11 +1,11 @@
 import { indexById, topLevelId, withChildren } from './categories'
 import type { IsoDate } from './date'
-import type { Category, Household, Kind, Rhythm, Transaction } from './model'
+import type { Category, Kind, Rhythm, Transaction } from './model'
 import { ratio } from './percent'
 
 /**
  * Підсумки записів. Усі суми рахуються в базовій валюті з поля `baseAmount`;
- * видалені записи ніде не враховуються.
+ * видалені записи ніде не враховуються. Залишок рахує `balance.ts`.
  */
 
 export interface Totals {
@@ -29,24 +29,6 @@ export function totals(list: readonly Transaction[]): Totals {
 /** Записи з датою в межах `from…to` включно. */
 export function inRange(list: readonly Transaction[], from: IsoDate, to: IsoDate): Transaction[] {
   return list.filter((t) => !t.deleted && t.date >= from && t.date <= to)
-}
-
-/**
- * Залишок: `openingBalance` + усі надходження − усі витрати від `openingDate` до `today`.
- * Записи з майбутньою датою в залишок не входять.
- */
-export function balanceOn(
-  household: Pick<Household, 'openingBalance' | 'openingDate'>,
-  list: readonly Transaction[],
-  today: IsoDate,
-): number {
-  let balance = household.openingBalance
-  for (const t of list) {
-    if (t.deleted || t.date > today) continue
-    if (household.openingDate && t.date < household.openingDate) continue
-    balance += t.kind === 'income' ? t.baseAmount : -t.baseAmount
-  }
-  return balance
 }
 
 export interface DayGroup {

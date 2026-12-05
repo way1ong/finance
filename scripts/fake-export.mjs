@@ -49,7 +49,9 @@ try {
   writeFileSync(`exports/${name}`, serializeExport(file))
   const counts = countRecords(tables)
   console.log(`exports/${name}`)
-  console.log(`записи: ${counts.transactions}, персонажі: ${counts.members}, типи: ${counts.categories}, курси: ${counts.rates}`)
+  console.log(
+    `записи: ${counts.transactions}, персонажі: ${counts.members}, типи: ${counts.categories}, курси: ${counts.rates}, звірки: ${counts.balanceChecks}`,
+  )
 } finally {
   await server.close()
 }

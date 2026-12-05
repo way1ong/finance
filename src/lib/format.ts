@@ -64,6 +64,14 @@ export function dayLabel(date: IsoDate, today: IsoDate, locale: string, words: D
   )
 }
 
+/** Коротко про день усередині речення: «сьогодні», «вчора» або «5 груд.» (з роком, якщо він інший). */
+export function shortDayLabel(date: IsoDate, today: IsoDate, locale: string, words: DayWords): string {
+  const delta = diffDays(date, today)
+  if (delta === 0) return words.today.toLocaleLowerCase(locale)
+  if (delta === 1) return words.yesterday.toLocaleLowerCase(locale)
+  return shortDate(date, locale, today)
+}
+
 /** Час події з UTC-мітки: «5 груд. 2026 р., 15:42» за місцевим часом. */
 export function dateTime(timestamp: string, locale: string): string {
   const date = new Date(timestamp)

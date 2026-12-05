@@ -4,6 +4,7 @@ import type { IsoDate } from '../lib/date'
 import { HOUSEHOLD_ID, type Household, type Member } from '../lib/model'
 import { FIRST_MONTH } from '../lib/month'
 import { createRecord, type Stamp } from '../lib/record'
+import { setReserveFund } from '../lib/reserve'
 import { checked, type MemberInput } from './store'
 
 /** Перший запуск: «хто я», сім'я й тварини, спільні налаштування, початкові типи. */
@@ -16,6 +17,8 @@ export interface FreshStart {
   /** У мінімальних одиницях базової валюти. */
   openingBalance: number
   openingDate: IsoDate | null
+  /** Резервний фонд у мінімальних одиницях базової валюти; 0 — без фонду. */
+  reserveFund: number
 }
 
 export async function startFresh(input: FreshStart): Promise<void> {
@@ -36,6 +39,7 @@ export async function startFresh(input: FreshStart): Promise<void> {
         openingBalance: input.openingBalance,
         openingDate: input.openingDate,
         monthStarts: [{ fromMonth: FIRST_MONTH, day: input.monthStartDay }],
+        reserveFund: setReserveFund([], FIRST_MONTH, input.reserveFund),
       },
       stamp,
       HOUSEHOLD_ID,

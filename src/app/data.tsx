@@ -5,6 +5,7 @@ import { indexById } from '../lib/categories'
 import { isPerson } from '../lib/members'
 import { HOUSEHOLD_ID, alive, type Category, type Household, type Member, type Rate } from '../lib/model'
 import { normalizeMonthStarts, type MonthStartRule } from '../lib/month'
+import { normalizeReserveFund, type ReserveRule } from '../lib/reserve'
 
 /** Малі таблиці, які потрібні всім екранам, і «хто я» на цьому телефоні. */
 export interface Data {
@@ -19,6 +20,8 @@ export interface Data {
   categoryById: Map<string, Category>
   /** Правила початку бюджетного місяця. */
   monthStarts: MonthStartRule[]
+  /** Правила резервного фонду; порожній список — фонду немає. */
+  reserveFund: ReserveRule[]
 }
 
 /** Стан до завершення першого запуску. */
@@ -63,6 +66,7 @@ export function DataGate({ setup, children }: DataGateProps) {
       memberById: indexById(members),
       categoryById: indexById(categories),
       monthStarts: normalizeMonthStarts(raw.household.monthStarts),
+      reserveFund: normalizeReserveFund(raw.household.reserveFund),
     }
   }, [raw])
 

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
-import { useFormat, useLocal, useTransactions } from '../app/queries'
+import { useFormat, useLedger, useLocal } from '../app/queries'
 import { navigate, withQuery } from '../app/router'
 import { useToday } from '../app/today'
 import { useViewMonth } from '../app/viewMonth'
@@ -11,9 +11,12 @@ import { Icon } from '../components/Icon'
 import { MonthNav } from '../components/MonthNav'
 import { Page, Section } from '../components/Page'
 import { TxRow } from '../components/TxRow'
+import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI, balanceOn, isUnrecorded, lastCheck } from '../lib/balance'
 import { clampDate, diffDays, isoOf } from '../lib/date'
+import { shortDayLabel } from '../lib/format'
 import { sortMembers } from '../lib/members'
-import { balanceOn, inRange, totals, totalsByCategory, totalsByMember } from '../lib/transactions'
+import { reserveFor, reserveState } from '../lib/reserve'
+import { inRange, totals, totalsByCategory, totalsByMember } from '../lib/transactions'
 
 /** Через скільки днів без експорту Огляд нагадує про копію. */
 const BACKUP_REMINDER_DAYS = 14
@@ -21,23 +24,26 @@ const TOP_TYPES = 6
 const RECENT = 5
 
 export function Overview() {
-  const { t, categoryName } = useI18n()
-  const { household, categories, categoryById, memberById, members } = useData()
-  const { range } = useViewMonth()
+  const { t, locale, categoryName } = useI18n()
+  const { household, categories, categoryById, memberById, members, reserveFund } = useData()
+  const { range, current } = useViewMonth()
   const fmt = useFormat()
   const today = useToday()
-  const all = useTransactions()
+  const ledger = useLedger()
   const lastExportAt = useLocal<string>('lastExportAt')
   const firstRunAt = useLocal<string>('firstRunAt')
 
   const view = useMemo(() => {
-    if (!all) return null
-    const list = inRange(all, range.from, range.to)
+    if (!ledger) return null
+    // Разом із незареєстрованими: так рух за місяць сходиться зі зміною залишку.
+    const list = inRange(ledger.entries, range.from, range.to)
     const order = new Map(sortMembers(members).map((m, i) => [m.id, i]))
     return {
       list,
       sum: totals(list),
-      balance: balanceOn(household, all, today),
+      hidden: totals(list.filter(isUnrecorded)),
+      balance: balanceOn(household, ledger.transactions, ledger.checks, today),
+      checked: lastCheck(household, ledger.checks, today),
       byType: totalsByCategory(list, categories, 'expense'),
       // «Спільне» першим, далі персонажі у звичному порядку.
       byMember: totalsByMember(list).sort(
@@ -47,16 +53,20 @@ export function Overview() {
         .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
         .slice(0, RECENT),
     }
-  }, [all, range.from, range.to, household, today, categories, members])
+  }, [ledger, range.from, range.to, household, today, categories, members])
 
-  if (!view || lastExportAt === undefined || firstRunAt === undefined) return <Page header={<MonthNav />}>{null}</Page>
+  if (!ledger || !view || lastExportAt === undefined || firstRunAt === undefined) return <Page header={<MonthNav />}>{null}</Page>
 
-  const { list, sum, balance, byType, byMember, recent } = view
+  const { list, sum, hidden, balance, checked, byType, byMember, recent } = view
+  // Фонд і вільний залишок — про сьогодні, який би місяць не був відкритий, як і сам залишок.
+  const fund = reserveFor(current, reserveFund)
+  const dayWords = { today: t('common.today'), yesterday: t('common.yesterday') }
+  const reserve = reserveState(balance, fund)
   // Новий запис із відкритого минулого чи майбутнього місяця отримує дату з цього місяця.
   const newDate = clampDate(today, range.from, range.to)
   const backupFrom = lastExportAt ?? firstRunAt
   const backupDue =
-    all!.length > 0 && backupFrom !== null && diffDays(isoOf(new Date(backupFrom)), today) > BACKUP_REMINDER_DAYS
+    ledger.transactions.length > 0 && backupFrom !== null && diffDays(isoOf(new Date(backupFrom)), today) > BACKUP_REMINDER_DAYS
   const openingMissing = household.openingDate === null && household.openingBalance === 0
   const maxType = byType[0]?.amount ?? 0
 
@@ -77,11 +87,41 @@ export function Overview() {
             {fmt.money(sum.net, 'always')}
           </strong>
         </div>
-        <div className="card metric">
+        <button type="button" className="card metric metric-button" onClick={() => navigate('more/household/check')}>
           <span className="metric-label">{t('overview.balance')}</span>
           <strong className={`metric-value ${balance < 0 ? 'neg' : ''}`}>{fmt.money(balance)}</strong>
-        </div>
+          <span className="metric-action">
+            {checked
+              ? t('overview.balanceChecked', { date: shortDayLabel(checked.date, today, locale, dayWords) })
+              : t('overview.balanceCheck')}
+            <Icon name="chevron" size={14} />
+          </span>
+        </button>
+        {reserve.kind !== 'none' && (
+          <>
+            <button type="button" className="card metric metric-button" onClick={() => navigate('more/household')}>
+              <span className="metric-label">{t('overview.reserve')}</span>
+              <strong className="metric-value">{fmt.money(fund)}</strong>
+            </button>
+            <div className="card metric">
+              <span className="metric-label">{t('overview.free')}</span>
+              <strong className={`metric-value ${reserve.free < 0 ? 'neg' : ''}`}>{fmt.money(reserve.free)}</strong>
+            </div>
+          </>
+        )}
       </div>
+
+      {reserve.kind === 'breached' && (
+        <div className="card callout callout-danger" role="status">
+          <span className="callout-icon">
+            <Icon name="warning" />
+          </span>
+          <div className="callout-main">
+            <strong>{t('overview.reserveBreachedTitle')}</strong>
+            <p>{t('overview.reserveBreachedText', { amount: fmt.money(reserve.shortfall) })}</p>
+          </div>
+        </div>
+      )}
 
       {backupDue && (
         <div className="card callout">
@@ -109,6 +149,30 @@ export function Overview() {
         </div>
       )}
 
+      {(hidden.expense > 0 || hidden.income > 0) && (
+        <button
+          type="button"
+          className="card callout callout-button"
+          onClick={() => navigate(withQuery('records', { type: UNRECORDED_CATEGORY_ID }))}
+        >
+          <span className="tx-emoji">{UNRECORDED_EMOJI}</span>
+          <span className="callout-main">
+            <strong>{t('overview.unrecorded')}</strong>
+            <span className="callout-text">
+              {[
+                hidden.expense > 0 && t('overview.unrecordedExpense', { amount: fmt.money(hidden.expense) }),
+                hidden.income > 0 && t('overview.unrecordedIncome', { amount: fmt.money(hidden.income) }),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </span>
+          <span className="row-chevron">
+            <Icon name="chevron" size={18} />
+          </span>
+        </button>
+      )}
+
       {list.length === 0 && (
         <div className="card empty">
           <p>{t('overview.empty')}</p>
@@ -119,6 +183,7 @@ export function Overview() {
         <Section title={t('overview.byType')}>
           {byType.slice(0, TOP_TYPES).map((row) => {
             const category = categoryById.get(row.categoryId)
+            const hiddenRow = row.categoryId === UNRECORDED_CATEGORY_ID
             return (
               <button
                 key={row.categoryId}
@@ -126,10 +191,10 @@ export function Overview() {
                 className="row bar-row"
                 onClick={() => navigate(withQuery('records', { type: row.categoryId, kind: 'expense' }))}
               >
-                <span className="tx-emoji">{category?.emoji || '•'}</span>
+                <span className="tx-emoji">{hiddenRow ? UNRECORDED_EMOJI : category?.emoji || '•'}</span>
                 <span className="row-main">
                   <span className="bar-head">
-                    <span className="row-label">{categoryName(category)}</span>
+                    <span className="row-label">{hiddenRow ? t('unrecorded.type') : categoryName(category)}</span>
                     <span className="bar-values">
                       <strong>{fmt.money(row.amount)}</strong>
                       <small>{fmt.percent(row.share)}</small>

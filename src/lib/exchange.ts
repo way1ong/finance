@@ -6,6 +6,7 @@ import {
   MEMBER_KINDS,
   RHYTHMS,
   TABLE_NAMES,
+  type BalanceCheck,
   type Category,
   type Household,
   type Member,
@@ -25,7 +26,12 @@ z.config({ jitless: true })
  * Будь-яка зміна моделі даних підвищує `FORMAT_VERSION` і додає крок у `migrate`.
  */
 export const EXPORT_FORMAT = 'finance.way1ong.eu'
-export const FORMAT_VERSION = 1
+/**
+ * Версії формату:
+ * 1 (етап 1) — `members`, `categories`, `transactions`, `rates`, `household`;
+ * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`.
+ */
+export const FORMAT_VERSION = 2
 
 /** Обмеження довжини тексту: ті самі діють у формах. */
 export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
@@ -93,6 +99,15 @@ const rate: z.ZodType<Rate> = z.object({
   rate: z.string().refine(isValidRate, 'must be a positive decimal like "395.5"'),
 })
 
+const monthKey = z.string().refine(isMonthKey, 'must be a month YYYY-MM')
+
+const balanceCheck: z.ZodType<BalanceCheck> = z.object({
+  ...sync,
+  date: isoDate,
+  amount: z.int(),
+  note: text(LIMITS.note),
+})
+
 const household: z.ZodType<Household> = z.object({
   ...sync,
   id: z.literal(HOUSEHOLD_ID),
@@ -100,14 +115,8 @@ const household: z.ZodType<Household> = z.object({
   currencies: z.array(currency).min(1).max(30),
   openingBalance: z.int(),
   openingDate: isoDate.nullable(),
-  monthStarts: z
-    .array(
-      z.object({
-        fromMonth: z.string().refine(isMonthKey, 'must be a month YYYY-MM'),
-        day: z.int().min(MONTH_START_MIN).max(MONTH_START_MAX),
-      }),
-    )
-    .min(1),
+  monthStarts: z.array(z.object({ fromMonth: monthKey, day: z.int().min(MONTH_START_MIN).max(MONTH_START_MAX) })).min(1),
+  reserveFund: z.array(z.object({ fromMonth: monthKey, amount: z.int().nonnegative() })).max(600),
 })
 
 const uniqueIds = <T extends { id: string }>(schema: z.ZodType<T>) =>
@@ -118,11 +127,19 @@ const tables: z.ZodType<Tables> = z.object({
   categories: uniqueIds(category),
   transactions: uniqueIds(transaction),
   rates: uniqueIds(rate),
+  balanceChecks: uniqueIds(balanceCheck),
   household: z.array(household).max(1),
 })
 
 /** Схеми записів: ними ж перевіряється кожен запис перед збереженням у базу. */
-export const RECORD_SCHEMAS = { members: member, categories: category, transactions: transaction, rates: rate, household } as const
+export const RECORD_SCHEMAS = {
+  members: member,
+  categories: category,
+  transactions: transaction,
+  rates: rate,
+  balanceChecks: balanceCheck,
+  household,
+} as const
 
 const exportFile = z.object({
   format: z.literal(EXPORT_FORMAT),
@@ -168,6 +185,18 @@ export function serializeExport(file: ExportFile): string {
   return JSON.stringify(file)
 }
 
+/**
+ * Копія перед оновленням бази: таблиці такі, якими вони лежать у старій базі, у форматі тієї версії.
+ * Такий файл відкриє і ця версія застосунку, і та, що ще не оновилася на другому телефоні.
+ */
+export function buildLegacyExport(
+  tables: Record<string, unknown[]>,
+  formatVersion: number,
+  meta: ExportMeta,
+): ExportHeader & { tables: Record<string, unknown[]> } {
+  return { format: EXPORT_FORMAT, formatVersion, ...meta, tables }
+}
+
 /** Назва файлу: `finance-РРРР-ММ-ДД-ГГХХ-<учасник>.json`, час місцевий. */
 export function exportFileName(now: Date, memberName: string): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -193,12 +222,30 @@ export type ParseFailure =
 
 export type ParseResult = { ok: true; file: ExportFile } | ParseFailure
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * Таблиці формату 1 у форматі 2: звірок ще не було, резервного фонду теж.
+ * Записи не отримують нової версії `rev`: обидва телефони роблять те саме перетворення,
+ * тож для злиття вони лишаються однаковими.
+ */
+export function upgradeTablesToV2(tables: Record<string, unknown>): Record<string, unknown> {
+  const household = Array.isArray(tables.household)
+    ? tables.household.map((row: unknown) => (isObject(row) && row.reserveFund === undefined ? { ...row, reserveFund: [] } : row))
+    : tables.household
+  return { ...tables, household, balanceChecks: tables.balanceChecks ?? [] }
+}
+
 /**
  * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
- * `if (version < N) { … }`. Поки що формат один.
+ * `if (version < N) { … }`.
  */
 function migrate(raw: Record<string, unknown>): Record<string, unknown> {
-  return raw
+  const version = typeof raw.formatVersion === 'number' ? raw.formatVersion : 1
+  let tables = raw.tables
+  if (version < 2 && isObject(tables)) tables = upgradeTablesToV2(tables)
+  return { ...raw, tables }
 }
 
 /** Перевіряє файл імпорту за схемою. */

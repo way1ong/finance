@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
-import { useFormat, useTransaction, useTransactions } from '../app/queries'
+import { useBalanceChecks, useFormat, useTransaction, useTransactions } from '../app/queries'
 import { goUp } from '../app/router'
 import { useToday } from '../app/today'
 import { useTyping } from '../app/typing'
+import { useViewMonth } from '../app/viewMonth'
 import { SHARED_EMOJI } from '../components/Avatar'
 import { Chip, DateChip, SelectChip } from '../components/Chip'
 import { ConfirmDialog } from '../components/Dialog'
@@ -13,6 +14,7 @@ import { Icon } from '../components/Icon'
 import { Keypad } from '../components/Keypad'
 import { Segmented } from '../components/Segmented'
 import { displayInput, fitDecimals, inputToMinor, minorToInput, pressKey, type AmountKey } from '../lib/amountInput'
+import { balanceEffect, balanceOn, coveringCheck } from '../lib/balance'
 import { buildTree } from '../lib/categories'
 import { addDays, isIsoDate } from '../lib/date'
 import { LIMITS } from '../lib/exchange'
@@ -21,6 +23,7 @@ import { selectableMembers } from '../lib/members'
 import { KINDS, RHYTHMS, type Category, type Kind, type Rhythm, type Transaction } from '../lib/model'
 import { currencySymbol, decimalsOf, normalizeRate } from '../lib/money'
 import { toBaseAmount } from '../lib/rates'
+import { reserveFor, reserveWarning } from '../lib/reserve'
 import { recentCategoryIds } from '../lib/transactions'
 import { addRate, deleteTransaction, saveTransaction } from '../services/store'
 
@@ -68,10 +71,14 @@ function FormHeader({ title, onDelete }: { title: string; onDelete?: () => void 
 
 function Form({ existing, query }: { existing: Transaction | null; query: Record<string, string> }) {
   const { t, locale, categoryName } = useI18n()
-  const { household, categories, members, rates, categoryById, memberById } = useData()
+  const { household, categories, members, rates, categoryById, memberById, reserveFund } = useData()
   const fmt = useFormat()
   const today = useToday()
+  const { current } = useViewMonth()
   const all = useTransactions()
+  const checks = useBalanceChecks()
+  // Мить, з якою новий запис стає в один ряд зі звірками залишку; наявний запис має свою.
+  const [openedAt] = useState(() => new Date().toISOString())
 
   const [kind, setKind] = useState<Kind>(existing?.kind ?? (query.kind === 'income' ? 'income' : 'expense'))
   const [currency, setCurrency] = useState(existing?.currency ?? household.baseCurrency)
@@ -102,6 +109,28 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
   const keepsBase =
     existing !== null && !recalculate && existing.amount === amount && existing.currency === currency && existing.date === date
   const canSave = amount > 0 && categoryId !== null && (base !== null || keepsBase) && !saving
+
+  /**
+   * Що запис зробить із залишком: чи опустить його нижче резервного фонду і чи потрапляє
+   * він у вже звірений період (тоді змінюється сума незареєстрованих, а не звірений залишок).
+   */
+  const impact = useMemo(() => {
+    const baseAmount = keepsBase && existing ? existing.baseAmount : base?.baseAmount
+    if (!all || !checks || amount <= 0 || baseAmount === undefined) return null
+    const point = { date, createdAt: existing?.createdAt ?? openedAt }
+    const before = existing ? balanceEffect(household, checks, existing, today) : 0
+    const after = balanceEffect(household, checks, { ...point, kind, baseAmount }, today)
+    const moneyChanged =
+      !existing || existing.date !== date || existing.kind !== kind || existing.baseAmount !== baseAmount
+    return {
+      shortfall: reserveWarning(
+        balanceOn(household, all, checks, today),
+        after - before,
+        reserveFor(current, reserveFund),
+      ),
+      covering: moneyChanged ? coveringCheck(household, checks, point) : null,
+    }
+  }, [all, checks, amount, base, keepsBase, existing, date, kind, openedAt, household, reserveFund, today, current])
 
   const tree = useMemo(() => buildTree(categories, kind), [categories, kind])
   const selected = categoryId ? categoryById.get(categoryId) : undefined
@@ -291,6 +320,17 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
               </button>
             </div>
           </div>
+        )}
+        {/* Після рядка про курс: попередження рахується вже з перерахованої суми. */}
+        {impact && impact.shortfall > 0 && (
+          <p className="amount-note warn" role="status">
+            {t('form.reserveWarning', { amount: fmt.money(impact.shortfall) })}
+          </p>
+        )}
+        {impact?.covering && (
+          <p className="amount-note" role="status">
+            {t('form.beforeCheck', { date: shortDate(impact.covering.date, locale, today) })}
+          </p>
         )}
 
         <div className="chips" role="group" aria-label={t('form.type')}>

@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
-import type { Category, Household, Member, Rate, Tables, Transaction } from '../lib/model'
+import { upgradeTablesToV2 } from '../lib/exchange'
+import type { BalanceCheck, Category, Household, Member, Rate, Tables, Transaction } from '../lib/model'
 
 /**
  * Локальна база IndexedDB. Номер версії схеми зростає з кожною зміною.
@@ -7,8 +8,13 @@ import type { Category, Household, Member, Rate, Tables, Transaction } from '../
  * Версія 1 (етап 0): локальні налаштування й фото обоїв.
  * Версія 2 (етап 1): таблиці, що синхронізуються, і знімок перед відновленням.
  *   Перехід 1 → 2 лише додає порожні таблиці, даних користувача ще немає,
- *   тому експорт перед міграцією не пропонується. Міграції, що змінюють наявні
- *   записи, мусять спершу запропонувати експорт.
+ *   тому експорт перед міграцією не пропонується.
+ * Версія 3 (етап 1.1): таблиця звірок залишку й резервний фонд у спільних налаштуваннях.
+ *   Перехід 2 → 3 змінює наявний запис налаштувань, тому перед ним застосунок пропонує
+ *   зберегти копію: `services/migration.ts` і екран «Оновлення даних».
+ *
+ * Кожна наступна версія, що змінює наявні записи, додає свій рядок у `LEGACY`
+ * у `services/migration.ts`, щоб копію перед оновленням було з чого зібрати.
  */
 
 /** Локальні налаштування, що не синхронізуються: ключ — значення. */
@@ -51,7 +57,7 @@ export interface Snapshot {
 }
 
 export const DB_NAME = 'finance'
-export const DB_VERSION = 2
+export const DB_VERSION = 3
 
 export class FinanceDb extends Dexie {
   local!: EntityTable<LocalSetting, 'key'>
@@ -60,6 +66,7 @@ export class FinanceDb extends Dexie {
   categories!: EntityTable<Category, 'id'>
   transactions!: EntityTable<Transaction, 'id'>
   rates!: EntityTable<Rate, 'id'>
+  balanceChecks!: EntityTable<BalanceCheck, 'id'>
   household!: EntityTable<Household, 'id'>
   snapshots!: EntityTable<Snapshot, 'key'>
 
@@ -69,7 +76,7 @@ export class FinanceDb extends Dexie {
       local: 'key',
       wallpapers: 'id',
     })
-    this.version(DB_VERSION).stores({
+    this.version(2).stores({
       members: 'id',
       categories: 'id',
       transactions: 'id, date, createdAt',
@@ -77,6 +84,23 @@ export class FinanceDb extends Dexie {
       household: 'id',
       snapshots: 'key',
     })
+    this.version(DB_VERSION)
+      .stores({ balanceChecks: 'id, date' })
+      .upgrade(async (tx) => {
+        // Те саме перетворення, що й для файлу формату 1: фонду ще немає, звірок теж.
+        await tx
+          .table<Record<string, unknown>>('household')
+          .toCollection()
+          .modify((row) => {
+            if (row.reserveFund === undefined) row.reserveFund = []
+          })
+        await tx
+          .table<{ tables: Record<string, unknown> }>('snapshots')
+          .toCollection()
+          .modify((row) => {
+            row.tables = upgradeTablesToV2(row.tables)
+          })
+      })
   }
 }
 

@@ -1,11 +1,15 @@
 import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { db, getLocal, setLocal } from '../db/db'
+import { DB_VERSION, FinanceDb, db, getLocal, setLocal } from '../db/db'
+import { balanceOn, unrecorded } from '../lib/balance'
 import { SEED_REV, presetKeys } from '../lib/categories'
-import { parseExport } from '../lib/exchange'
+import { isoOf } from '../lib/date'
+import { FORMAT_VERSION, buildLegacyExport, parseExport } from '../lib/exchange'
 import { generateFakeData } from '../lib/fakeData'
-import { HOUSEHOLD_ID, TABLE_NAMES } from '../lib/model'
+import { HOUSEHOLD_ID, TABLE_NAMES, type Tables } from '../lib/model'
 import { setMonthStart } from '../lib/month'
+import { reserveFor, setReserveFund } from '../lib/reserve'
 import {
   MAX_IMPORT_BYTES,
   checkImport,
@@ -17,10 +21,13 @@ import {
   restoreFromFile,
   undoRestore,
 } from './exchange'
+import { checkMigration } from './migration'
 import { chooseMe, createMe, startFresh, type FreshStart } from './onboarding'
 import {
+  CheckBeforeOpeningError,
   NoRateError,
   addRate,
+  deleteBalanceCheck,
   deleteRate,
   deleteTransaction,
   moveCategory,
@@ -28,6 +35,7 @@ import {
   removeMember,
   restoreCategory,
   restoreMember,
+  saveBalanceCheck,
   saveCategory,
   saveMember,
   saveTransaction,
@@ -46,6 +54,13 @@ const fresh: FreshStart = {
   monthStartDay: 10,
   openingBalance: 250_000,
   openingDate: '2026-12-01',
+  reserveFund: 0,
+}
+
+/** Таблиці такими, якими вони були у форматі 1 і в базі версії 2: без звірок і без резервного фонду. */
+function toV1(tables: Tables): Record<string, unknown[]> {
+  const { balanceChecks: _checks, household, ...rest } = tables
+  return { ...rest, household: household.map(({ reserveFund: _fund, ...row }) => row) }
 }
 
 const expense = (over: Partial<TransactionInput> = {}): TransactionInput => ({
@@ -96,6 +111,19 @@ describe('перший запуск', () => {
   it('список валют починається лише з базової', async () => {
     await startFresh({ ...fresh, baseCurrency: 'EUR' })
     expect((await db.household.get(HOUSEHOLD_ID))!.currencies).toEqual(['EUR'])
+  })
+
+  it('без резервного фонду правил немає; із фондом він діє від початку', async () => {
+    await startFresh(fresh)
+    expect((await db.household.get(HOUSEHOLD_ID))!.reserveFund).toEqual([])
+    await wipe()
+    await startFresh({ ...fresh, reserveFund: 500_000 })
+    const household = (await db.household.get(HOUSEHOLD_ID))!
+    expect(household.reserveFund).toEqual([{ fromMonth: '1970-01', amount: 500_000 }])
+    expect(reserveFor('2026-12', household.reserveFund)).toBe(500_000)
+    await wipe()
+    await expect(startFresh({ ...fresh, reserveFund: -1 })).rejects.toThrow()
+    expect(await hasData()).toBe(false)
   })
 
   it('не запускається вдруге поверх наявних даних', async () => {
@@ -370,6 +398,113 @@ describe('спільні налаштування', () => {
   })
 })
 
+describe('резервний фонд', () => {
+  beforeEach(() => startFresh({ ...fresh, reserveFund: 500_000 }))
+
+  it('нова сума діє з вибраного місяця, попередня лишається для минулих', async () => {
+    const before = (await db.household.get(HOUSEHOLD_ID))!
+    await updateHousehold({ reserveFund: setReserveFund(before.reserveFund, '2026-12', 600_000) })
+    const after = (await db.household.get(HOUSEHOLD_ID))!
+    expect(after.reserveFund).toEqual([
+      { fromMonth: '1970-01', amount: 500_000 },
+      { fromMonth: '2026-12', amount: 600_000 },
+    ])
+    expect(after.rev).not.toBe(before.rev)
+    expect(reserveFor('2026-11', after.reserveFund)).toBe(500_000)
+    expect(reserveFor('2026-12', after.reserveFund)).toBe(600_000)
+  })
+
+  it('нуль вимикає фонд із вибраного місяця', async () => {
+    const before = (await db.household.get(HOUSEHOLD_ID))!
+    await updateHousehold({ reserveFund: setReserveFund(before.reserveFund, '2026-12', 0) })
+    expect(reserveFor('2026-12', (await db.household.get(HOUSEHOLD_ID))!.reserveFund)).toBe(0)
+  })
+
+  it('неправильне правило в базу не потрапляє', async () => {
+    await expect(updateHousehold({ reserveFund: [{ fromMonth: '2026-12', amount: -5 }] })).rejects.toThrow()
+    await expect(updateHousehold({ reserveFund: [{ fromMonth: 'грудень', amount: 5 }] })).rejects.toThrow()
+    expect((await db.household.get(HOUSEHOLD_ID))!.reserveFund).toEqual([{ fromMonth: '1970-01', amount: 500_000 }])
+  })
+})
+
+describe('звірка залишку', () => {
+  const today = isoOf(new Date())
+  beforeEach(async () => {
+    await startFresh({ ...fresh, openingBalance: 1_000_000, openingDate: null })
+    await saveTransaction(expense({ date: today, amount: 250_000 }))
+    await saveTransaction(expense({ date: today, kind: 'income', amount: 500_000, categoryId: 'preset.income.salary' }))
+  })
+
+  const state = async () => {
+    const household = (await db.household.get(HOUSEHOLD_ID))!
+    const transactions = await db.transactions.toArray()
+    const checks = await db.balanceChecks.toArray()
+    return {
+      checks,
+      balance: balanceOn(household, transactions, checks, today),
+      deltas: unrecorded(household, transactions, checks).map((item) => item.delta),
+    }
+  }
+
+  it('нова звірка: сьогоднішня дата, «хто вніс», залишок стає фактичним', async () => {
+    expect((await state()).balance).toBe(1_250_000)
+    const id = await saveBalanceCheck({ amount: 1_234_567, note: '  готівка  ' })
+    const check = (await db.balanceChecks.get(id))!
+    expect(check).toMatchObject({ date: today, amount: 1_234_567, note: 'готівка', deleted: false, baseRev: null })
+    expect(check.createdBy).toBe(await getLocal('memberId'))
+    expect(Date.parse(check.createdAt)).toBeLessThanOrEqual(Date.now())
+    expect(await state()).toMatchObject({ balance: 1_234_567, deltas: [-15_433] })
+  })
+
+  it('запис, внесений після звірки, змінює залишок; забутий, із минулою датою, — лише незареєстровані', async () => {
+    await saveBalanceCheck({ amount: 1_234_567, note: '' })
+    await new Promise((r) => setTimeout(r, 5))
+    await saveTransaction(expense({ date: today, amount: 2_000 }))
+    expect(await state()).toMatchObject({ balance: 1_232_567, deltas: [-15_433] })
+    const yesterday = isoOf(new Date(Date.now() - 86_400_000))
+    await saveTransaction(expense({ date: yesterday, amount: 10_000 }))
+    expect(await state()).toMatchObject({ balance: 1_232_567, deltas: [-5_433] })
+  })
+
+  it('правка змінює суму й примітку, мить звірки лишається', async () => {
+    const id = await saveBalanceCheck({ amount: 1_234_567, note: '' })
+    const before = (await db.balanceChecks.get(id))!
+    await new Promise((r) => setTimeout(r, 5))
+    await saveBalanceCheck({ amount: 1_240_000, note: 'перерахували' }, id)
+    const after = (await db.balanceChecks.get(id))!
+    expect(after).toMatchObject({ amount: 1_240_000, note: 'перерахували', date: before.date, createdAt: before.createdAt })
+    expect(after.rev).not.toBe(before.rev)
+    expect(after.updatedAt > before.updatedAt).toBe(true)
+    expect(await state()).toMatchObject({ balance: 1_240_000, deltas: [-10_000] })
+  })
+
+  it('від\'ємна фактична сума теж зберігається, дробова — ні', async () => {
+    await saveBalanceCheck({ amount: -50_000, note: '' })
+    expect((await state()).balance).toBe(-50_000)
+    await expect(saveBalanceCheck({ amount: 10.5, note: '' })).rejects.toThrow()
+    await expect(saveBalanceCheck({ amount: 1, note: 'x'.repeat(501) })).rejects.toThrow()
+    expect((await state()).checks).toHaveLength(1)
+  })
+
+  it('видалення лишає звірку з позначкою, залишок знову рахується за записами', async () => {
+    const id = await saveBalanceCheck({ amount: 1_234_567, note: '' })
+    await deleteBalanceCheck(id)
+    expect((await db.balanceChecks.get(id))!.deleted).toBe(true)
+    expect(await state()).toMatchObject({ balance: 1_250_000, deltas: [] })
+    await deleteBalanceCheck('немає такої')
+  })
+
+  it('невідому звірку правити не можна', async () => {
+    await expect(saveBalanceCheck({ amount: 1, note: '' }, 'немає такої')).rejects.toThrow(/not found/)
+  })
+
+  it('поки облік не почався, звірити не можна', async () => {
+    await updateHousehold({ openingDate: '2999-01-01' })
+    await expect(saveBalanceCheck({ amount: 1, note: '' })).rejects.toThrow(CheckBeforeOpeningError)
+    expect(await db.balanceChecks.count()).toBe(0)
+  })
+})
+
 describe('експорт і відновлення', () => {
   /** Телефон А з вигаданими даними за три місяці й видаленим записом. */
   async function phoneA() {
@@ -469,6 +604,47 @@ describe('експорт і відновлення', () => {
     expect((await db.transactions.toArray()).some((t) => t.note === 'після копії')).toBe(false)
   })
 
+  it('файл формату 1 відновлюється: звірок і резервного фонду в ньому ще немає', async () => {
+    const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+    const old = buildLegacyExport(toV1(fake.tables), 1, {
+      appVersion: '0.2.1',
+      exportedAt: '2026-12-05T12:00:00.000Z',
+      deviceId: 'device-a',
+      memberId: fake.meId,
+    })
+    const check = await checkImport(JSON.stringify(old))
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    expect(check.file.formatVersion).toBe(FORMAT_VERSION)
+    await restoreFromFile(check.file)
+    const after = await readTables()
+    expect(after.balanceChecks).toEqual([])
+    expect(after.household[0]!.reserveFund).toEqual([])
+    expect(after.transactions).toHaveLength(fake.tables.transactions.length)
+    expect(after.household[0]!.rev).toBe(fake.tables.household[0]!.rev)
+    // Після відновлення можна одразу звіряти залишок і задавати фонд.
+    await chooseMe(fake.meId)
+    await updateHousehold({ reserveFund: setReserveFund(after.household[0]!.reserveFund, '2026-12', 400_000) })
+    await saveBalanceCheck({ amount: 1_000_000, note: '' })
+    expect((await prepareExport('0.3.0')).text).toContain('"formatVersion":2')
+  })
+
+  it('звірки й резервний фонд ідуть у файл і повертаються з нього', async () => {
+    const fake = await phoneA()
+    expect(fake.tables.balanceChecks).toHaveLength(1)
+    const extra = await saveBalanceCheck({ amount: 123_456, note: 'видалена' })
+    await deleteBalanceCheck(extra)
+    const prepared = await prepareExport('0.3.0')
+    await wipe()
+    const check = await checkImport(prepared.text)
+    if (!check.ok) throw new Error('expected ok')
+    await restoreFromFile(check.file)
+    const after = await readTables()
+    expect(after.balanceChecks).toHaveLength(2)
+    expect(after.balanceChecks.find((c) => c.id === extra)).toMatchObject({ deleted: true, amount: 123_456 })
+    expect(after.household[0]!.reserveFund).toEqual(fake.tables.household[0]!.reserveFund)
+  })
+
   it('пошкоджений файл нічого не змінює', async () => {
     await phoneA()
     const before = await readTables()
@@ -503,5 +679,155 @@ describe('експорт і відновлення', () => {
   it('файл, який телефон не дав прочитати, дає окрему помилку', async () => {
     const broken = { size: 10, text: () => Promise.reject(new Error('gone')) } as unknown as Blob
     expect(await checkImportFile(broken)).toEqual({ ok: false, reason: 'unreadable' })
+  })
+})
+
+describe('оновлення бази з версії 2', () => {
+  const name = 'finance-upgrade-test'
+  const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+  const v1 = toV1(fake.tables)
+
+  /** База такою, якою її створював випуск 0.2.1. */
+  function declareV2(dbName: string): Dexie {
+    const old = new Dexie(dbName)
+    old.version(1).stores({ local: 'key', wallpapers: 'id' })
+    old.version(2).stores({
+      members: 'id',
+      categories: 'id',
+      transactions: 'id, date, createdAt',
+      rates: 'id',
+      household: 'id',
+      snapshots: 'key',
+    })
+    return old
+  }
+
+  async function seedV2(options: { data?: boolean; snapshot?: boolean; language?: string } = {}) {
+    const { data = true, snapshot = false, language } = options
+    await Dexie.delete(name)
+    const old = declareV2(name)
+    await old.open()
+    if (data) for (const [table, rows] of Object.entries(v1)) await old.table(table).bulkPut(rows)
+    await old.table('local').bulkPut([
+      { key: 'deviceId', value: 'device-old' },
+      { key: 'memberId', value: fake.meId },
+      { key: 'wallpaper', value: { mode: 'all' } },
+      ...(language ? [{ key: 'language', value: language }] : []),
+    ])
+    if (snapshot) {
+      await old.table('snapshots').put({ key: 'lastImport', takenAt: '2026-12-01T10:00:00.000Z', tables: v1, memberId: null, importHistory: {} })
+    }
+    old.close()
+  }
+
+  /** Версія бази на диску, без оновлення. */
+  async function versionOnDisk(): Promise<number> {
+    const peek = new Dexie(name)
+    await peek.open()
+    const version = peek.verno
+    peek.close()
+    return version
+  }
+
+  it('пропонує копію перед оновленням: файл формату 1 з усіма даними, база ще не змінена', async () => {
+    await seedV2({ language: 'hu' })
+    const now = new Date(2026, 11, 5, 15, 42)
+    const pending = await checkMigration('0.3.0', name, now)
+    expect(pending).not.toBeNull()
+    expect(pending!.from).toBe(2)
+    expect(pending!.language).toBe('hu')
+    expect(pending!.copy.name).toBe('finance-2026-12-05-1542-Адам.json')
+    expect(pending!.copy.exportedAt).toBe(now.toISOString())
+
+    const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; appVersion: string; deviceId: string; memberId: string; tables: Record<string, unknown[]> }
+    expect(raw).toMatchObject({ formatVersion: 1, appVersion: '0.3.0', deviceId: 'device-old', memberId: fake.meId })
+    expect(Object.keys(raw.tables).sort()).toEqual(['categories', 'household', 'members', 'rates', 'transactions'])
+    expect(raw.tables.transactions).toHaveLength(fake.tables.transactions.length)
+    expect(raw.tables.household![0]).not.toHaveProperty('reserveFund')
+
+    // Копію відкриє ця версія застосунку.
+    const parsed = parseExport(pending!.copy.text)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) expect(parsed.file.tables.transactions).toHaveLength(fake.tables.transactions.length)
+
+    // Сама перевірка нічого не оновлює, і її можна повторити.
+    expect(await versionOnDisk()).toBe(2)
+    expect((await checkMigration('0.3.0', name))?.from).toBe(2)
+    await Dexie.delete(name)
+  })
+
+  it('оновлення додає порожній фонд і таблицю звірок, решта даних лишається як була', async () => {
+    await seedV2({ snapshot: true })
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    const household = (await upgraded.household.get(HOUSEHOLD_ID))!
+    expect(household.reserveFund).toEqual([])
+    expect(household.rev).toBe(fake.tables.household[0]!.rev)
+    expect(household.updatedAt).toBe(fake.tables.household[0]!.updatedAt)
+    expect(await upgraded.balanceChecks.count()).toBe(0)
+    expect(await upgraded.transactions.count()).toBe(fake.tables.transactions.length)
+    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(fake.tables.transactions[0])
+    expect((await upgraded.local.get('wallpaper'))?.value).toEqual({ mode: 'all' })
+
+    // Знімок для «скасувати відновлення» теж оновлено: він має повертатися в базу цієї версії.
+    const snapshot = (await upgraded.snapshots.get('lastImport'))!
+    expect(snapshot.tables.balanceChecks).toEqual([])
+    expect(snapshot.tables.household[0]!.reserveFund).toEqual([])
+    expect(snapshot.tables.transactions).toHaveLength(fake.tables.transactions.length)
+
+    // Оновлена база проходить ту саму перевірку, що й файл обміну.
+    const members = await upgraded.members.toArray()
+    expect(members).toHaveLength(fake.tables.members.length)
+    upgraded.close()
+
+    // Після оновлення пропонувати вже нічого.
+    expect(await checkMigration('0.3.0', name)).toBeNull()
+    await Dexie.delete(name)
+  })
+
+  it('без даних копія не пропонується', async () => {
+    await seedV2({ data: false })
+    expect(await checkMigration('0.3.0', name)).toBeNull()
+    expect(await versionOnDisk()).toBe(2)
+    await Dexie.delete(name)
+  })
+
+  it('база етапу 0 (версія 1) оновлюється без запитань', async () => {
+    await Dexie.delete(name)
+    const first = new Dexie(name)
+    first.version(1).stores({ local: 'key', wallpapers: 'id' })
+    await first.open()
+    await first.table('local').put({ key: 'language', value: 'en' })
+    first.close()
+    expect(await checkMigration('0.3.0', name)).toBeNull()
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    expect((await upgraded.local.get('language'))?.value).toBe('en')
+    expect(await upgraded.household.count()).toBe(0)
+    upgraded.close()
+    await Dexie.delete(name)
+  })
+
+  it('нового телефона це не стосується: бази немає, і перевірка її не створює', async () => {
+    await Dexie.delete(name)
+    expect(await checkMigration('0.3.0', name)).toBeNull()
+    expect(await Dexie.exists(name)).toBe(false)
+  })
+
+  it('база цієї версії відкривається одразу', async () => {
+    await startFresh(fresh)
+    expect(await checkMigration('0.3.0')).toBeNull()
+    // Перевірка не закрила й не зачепила робочу базу.
+    expect(await hasData()).toBe(true)
+  })
+
+  it('невибрана або невідома мова не передається', async () => {
+    await seedV2({ language: 'de' })
+    expect((await checkMigration('0.3.0', name))?.language).toBeNull()
+    await seedV2()
+    expect((await checkMigration('0.3.0', name))?.language).toBeNull()
+    await Dexie.delete(name)
   })
 })

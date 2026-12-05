@@ -3,6 +3,7 @@ import {
   EXPORT_FORMAT,
   FORMAT_VERSION,
   buildExport,
+  buildLegacyExport,
   countRecords,
   exportFileName,
   isStale,
@@ -10,10 +11,11 @@ import {
   prepareRestore,
   rememberImport,
   serializeExport,
+  upgradeTablesToV2,
   type ExportFile,
 } from './exchange'
 import { generateFakeData } from './fakeData'
-import { TABLE_NAMES, emptyTables } from './model'
+import { TABLE_NAMES, emptyTables, type Tables } from './model'
 
 const data = generateFakeData({ today: '2026-12-05', months: 3 })
 const meta = {
@@ -25,6 +27,12 @@ const meta = {
 const file = buildExport(data.tables, meta)
 const clone = (): ExportFile => JSON.parse(serializeExport(file)) as ExportFile
 const parse = (value: unknown) => parseExport(typeof value === 'string' ? value : JSON.stringify(value))
+
+/** Таблиці такими, якими вони були у форматі 1: без звірок і без резервного фонду. */
+function toV1(tables: Tables): Record<string, unknown[]> {
+  const { balanceChecks: _checks, household, ...rest } = tables
+  return { ...rest, household: household.map(({ reserveFund: _fund, ...row }) => row) }
+}
 
 describe('buildExport', () => {
   it('має заголовок і всі таблиці', () => {
@@ -89,6 +97,12 @@ describe('parseExport', () => {
     ['запис без версії', (f) => delete (f.tables.members[0] as { rev?: string }).rev, /tables\.members\.0\.rev/],
     ['колір не кольором', (f) => (f.tables.members[0]!.color = 'red'), /tables\.members\.0\.color/],
     ['день початку місяця 31', (f) => (f.tables.household[0]!.monthStarts[0]!.day = 31), /monthStarts\.0\.day/],
+    ['від\'ємний резервний фонд', (f) => (f.tables.household[0]!.reserveFund[0]!.amount = -1), /reserveFund\.0\.amount/],
+    ['резервний фонд без місяця', (f) => (f.tables.household[0]!.reserveFund[0]!.fromMonth = '2026-13'), /reserveFund\.0\.fromMonth/],
+    ['налаштування без резервного фонду', (f) => delete (f.tables.household[0] as { reserveFund?: unknown }).reserveFund, /reserveFund/],
+    ['дробова сума звірки', (f) => (f.tables.balanceChecks[0]!.amount = 0.5), /tables\.balanceChecks\.0\.amount/],
+    ['звірка з неіснуючою датою', (f) => (f.tables.balanceChecks[0]!.date = '2026-11-31'), /tables\.balanceChecks\.0\.date/],
+    ['таблиці звірок немає', (f) => delete (f.tables as { balanceChecks?: unknown }).balanceChecks, /tables\.balanceChecks/],
     ['два записи налаштувань', (f) => f.tables.household.push(f.tables.household[0]!), /tables\.household/],
     ['таблиці немає', (f) => delete (f.tables as { rates?: unknown }).rates, /tables\.rates/],
     ['немає телефона', (f) => delete (f as { deviceId?: string }).deviceId, /deviceId/],
@@ -126,6 +140,60 @@ describe('parseExport', () => {
     const result = parse(extra)
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.file.tables.members[0]).not.toHaveProperty('extra')
+  })
+})
+
+describe('файл формату 1', () => {
+  const old = buildLegacyExport(toV1(data.tables), 1, meta)
+
+  it('копія перед оновленням має таблиці як є й версію старого формату', () => {
+    expect(old.format).toBe(EXPORT_FORMAT)
+    expect(old.formatVersion).toBe(1)
+    expect(old.deviceId).toBe('device-a')
+    expect(Object.keys(old.tables).sort()).toEqual(['categories', 'household', 'members', 'rates', 'transactions'])
+    expect(old.tables.household![0]).not.toHaveProperty('reserveFund')
+  })
+
+  it('відкривається: звірок немає, резервного фонду немає, решта без змін', () => {
+    const result = parse(old)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(result.file.tables.balanceChecks).toEqual([])
+    expect(result.file.tables.household[0]!.reserveFund).toEqual([])
+    expect(result.file.tables.transactions).toEqual(data.tables.transactions)
+    expect(result.file.tables.members).toEqual(data.tables.members)
+    // Версія запису налаштувань не змінюється: на обох телефонах перетворення однакове.
+    expect(result.file.tables.household[0]!.rev).toBe(data.tables.household[0]!.rev)
+    expect(result.file.tables.household[0]!.updatedAt).toBe(data.tables.household[0]!.updatedAt)
+  })
+
+  it('порожній файл формату 1 теж відкривається', () => {
+    const result = parse(buildLegacyExport(toV1(emptyTables()), 1, meta))
+    expect(result.ok && result.file.tables).toEqual(emptyTables())
+  })
+
+  it('пошкоджений файл формату 1 відхиляється так само', () => {
+    const bad = JSON.parse(JSON.stringify(old)) as { tables: { transactions: { amount: number }[]; rates?: unknown } }
+    bad.tables.transactions[0]!.amount = -5
+    const result = parse(bad)
+    expect(!result.ok && result.reason).toBe('invalid')
+    delete bad.tables.rates
+    expect(parse(bad).ok).toBe(false)
+  })
+
+  it('файл формату 2 без нових полів не добудовується', () => {
+    const half = { ...old, formatVersion: 2 }
+    const result = parse(half)
+    expect(!result.ok && result.reason).toBe('invalid')
+  })
+
+  it('upgradeTablesToV2 не чіпає вже оновлених таблиць і чужих значень', () => {
+    const upgraded = upgradeTablesToV2(data.tables as unknown as Record<string, unknown>)
+    expect(upgraded.balanceChecks).toBe(data.tables.balanceChecks)
+    expect(upgraded.household).toEqual(data.tables.household)
+    expect(upgradeTablesToV2({ household: 'x' })).toEqual({ household: 'x', balanceChecks: [] })
+    expect(upgradeTablesToV2({ household: [null, 5] })).toEqual({ household: [null, 5], balanceChecks: [] })
   })
 })
 
@@ -192,6 +260,7 @@ describe('countRecords', () => {
     const counts = countRecords(tables)
     expect(counts.members).toBe(data.tables.members.length - 2)
     expect(counts.transactions).toBe(data.tables.transactions.length)
+    expect(counts.balanceChecks).toBe(1)
     expect(counts.household).toBe(1)
   })
 })

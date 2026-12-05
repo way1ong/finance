@@ -229,6 +229,8 @@ html.has-wallpaper .section-hint,
 html.has-wallpaper .tile-label,
 html.has-wallpaper .list-summary,
 html.has-wallpaper .day-net,
+html.has-wallpaper .page-lead,
+html.has-wallpaper .page-body > .form-meta,
 html.has-wallpaper .section-title-row .link {
   align-self: flex-start;
   width: fit-content;
@@ -717,6 +719,16 @@ button.row:active:not(:disabled) {
   color: var(--muted);
 }
 
+/* Екран «Оновлення даних»: кнопки на всю ширину, як у першому запуску. */
+.migration .form-actions {
+  align-self: stretch;
+  margin-top: 8px;
+}
+
+.migration .notice {
+  align-self: stretch;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .segmented button,
   .tile .thumb {
@@ -862,6 +874,41 @@ input[type='date']::-webkit-date-and-time-value {
   background: var(--accent-soft);
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
+}
+
+.preview-warn {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---------- Звірка залишку ---------- */
+
+.page-lead {
+  margin: 4px 4px 14px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.check-diff {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.check-diff.neg {
+  background: var(--danger-soft);
+}
+
+.check-diff.pos {
+  background: var(--positive-soft);
+}
+
+.check-same {
+  align-self: flex-start;
+  min-height: 32px;
 }
 
 .swatches {
@@ -1054,12 +1101,64 @@ input[type='date']::-webkit-date-and-time-value {
   overflow-wrap: anywhere;
 }
 
+/* Плитка-кнопка: залишок відкриває звірку, резервний фонд — його налаштування. */
+.metric-button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.metric-button:active {
+  box-shadow: inset 0 0 0 999px var(--accent-soft);
+}
+
+.metric-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 .callout {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 12px;
   padding: 12px 14px;
+}
+
+/* Картка-кнопка: незареєстровані транзакції відкривають свій список. */
+.callout-button {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.callout-button:active {
+  box-shadow: inset 0 0 0 999px var(--accent-soft);
+}
+
+.callout-text {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.callout-danger {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.callout-danger .callout-icon {
+  color: var(--danger);
 }
 
 .callout-icon {
@@ -1256,6 +1355,11 @@ input[type='date']::-webkit-date-and-time-value {
   font-weight: 500;
 }
 
+/* Назва незареєстрованих транзакцій не обрізається: «витрати» чи «надходження» — її суть. */
+.tx-title-full {
+  white-space: normal;
+}
+
 .tx-sub {
   font-size: 0.82rem;
   color: var(--muted);
@@ -1411,6 +1515,12 @@ html.has-wallpaper .form-body {
   text-align: right;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* Попередження: після запису залишок буде меншим за резервний фонд. */
+.amount-note.warn {
+  color: var(--warning);
+  font-weight: 600;
 }
 
 .empty-text {

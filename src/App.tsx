@@ -7,6 +7,7 @@ import { ViewMonthProvider } from './app/viewMonth'
 import { TabBar } from './components/TabBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WallpaperLayer } from './components/Wallpaper'
+import { BalanceCheckScreen } from './screens/BalanceCheck'
 import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
 import { ExchangeScreen } from './screens/Exchange'
 import { HouseholdScreen } from './screens/Household'
@@ -33,9 +34,9 @@ export function App({ install }: { install: InstallInfo }) {
   )
 }
 
-/** Екран розділу «Ще» за рештою шляху: `more/types/new`, `more/currencies/EUR`. */
+/** Екран розділу «Ще» за рештою шляху: `more/types/new`, `more/currencies/EUR`, `more/household/check/<id>`. */
 function moreScreen({ rest, query }: Route): ReactNode {
-  const [section, item] = rest
+  const [section, item, sub] = rest
   const id = item === 'new' ? undefined : item
   switch (section) {
     case 'language':
@@ -49,7 +50,7 @@ function moreScreen({ rest, query }: Route): ReactNode {
     case 'currencies':
       return item ? <CurrencyScreen code={item} /> : <CurrenciesScreen />
     case 'household':
-      return <HouseholdScreen />
+      return item === 'check' ? <BalanceCheckScreen id={sub} /> : <HouseholdScreen />
     case 'exchange':
       return <ExchangeScreen />
     default:

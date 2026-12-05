@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { balanceOn, unrecorded } from './balance'
 import { buildExport, parseExport, serializeExport } from './exchange'
 import { generateFakeData } from './fakeData'
 import { RHYTHMS } from './model'
 import { addMonths, budgetMonthOf } from './month'
 import { toBaseAmount } from './rates'
-import { balanceOn, totals } from './transactions'
+import { reserveFor } from './reserve'
+import { totals } from './transactions'
 
 const today = '2026-12-05'
 const data = generateFakeData({ today })
@@ -83,10 +85,46 @@ describe('генератор вигаданих даних', () => {
     if (parsed.ok) expect(parsed.file.tables).toEqual(data.tables)
   })
 
-  it('залишок сходиться з ручним підрахунком', () => {
+  it('залишок сходиться з ручним підрахунком: записи плюс незареєстровані', () => {
     const household = data.tables.household[0]!
-    const sum = totals(data.tables.transactions)
-    expect(balanceOn(household, data.tables.transactions, today)).toBe(household.openingBalance + sum.income - sum.expense)
+    const { transactions, balanceChecks } = data.tables
+    const sum = totals(transactions)
+    const hidden = unrecorded(household, transactions, balanceChecks).reduce((acc, item) => acc + item.delta, 0)
+    expect(balanceOn(household, transactions, balanceChecks, today)).toBe(
+      household.openingBalance + sum.income - sum.expense + hidden,
+    )
+    expect(balanceOn(household, transactions, [], today)).toBe(household.openingBalance + sum.income - sum.expense)
+  })
+
+  it('має звірки залишку: з нестачею, із зайвим і без різниці, остання — цього місяця', () => {
+    const household = data.tables.household[0]!
+    const { transactions, balanceChecks } = data.tables
+    const memberIds = new Set(data.tables.members.map((m) => m.id))
+    for (const check of balanceChecks) {
+      expect(check.date <= today && check.date >= household.openingDate!, check.date).toBe(true)
+      expect(Number.isInteger(check.amount)).toBe(true)
+      expect(memberIds.has(check.createdBy!)).toBe(true)
+    }
+    const deltas = unrecorded(household, transactions, balanceChecks).map((item) => item.delta)
+    expect(deltas).toHaveLength(5)
+    expect(deltas.some((delta) => delta < 0)).toBe(true)
+    expect(deltas.some((delta) => delta > 0)).toBe(true)
+    expect(deltas.some((delta) => delta === 0)).toBe(true)
+    // Різниці дрібні проти місячного обігу.
+    for (const delta of deltas) expect(Math.abs(delta)).toBeLessThan(20_000)
+    expect(balanceChecks[balanceChecks.length - 1]!.date).toBe('2026-12-03')
+  })
+
+  it('має резервний фонд, і залишок на сьогодні більший за нього', () => {
+    const household = data.tables.household[0]!
+    const reserve = reserveFor('2026-12', household.reserveFund)
+    expect(reserve).toBe(500_000)
+    expect(balanceOn(household, data.tables.transactions, data.tables.balanceChecks, today)).toBeGreaterThan(reserve)
+  })
+
+  it('коротка історія теж має звірку', () => {
+    const short = generateFakeData({ today, months: 2 })
+    expect(short.tables.balanceChecks).toHaveLength(1)
   })
 
   it('день початку бюджетного місяця можна задати', () => {

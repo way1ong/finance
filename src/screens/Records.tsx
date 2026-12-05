@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
-import { useFormat, useTransactions } from '../app/queries'
+import { useFormat, useLedger } from '../app/queries'
 import { navigate, withQuery } from '../app/router'
 import { useToday } from '../app/today'
 import { useViewMonth } from '../app/viewMonth'
@@ -12,6 +12,7 @@ import { Icon } from '../components/Icon'
 import { MonthNav } from '../components/MonthNav'
 import { Page } from '../components/Page'
 import { TxRow } from '../components/TxRow'
+import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI } from '../lib/balance'
 import { buildTree } from '../lib/categories'
 import { clampDate } from '../lib/date'
 import { dayLabel } from '../lib/format'
@@ -42,7 +43,9 @@ export function Records({ query }: { query: Query }) {
   const { range } = useViewMonth()
   const fmt = useFormat()
   const today = useToday()
-  const all = useTransactions()
+  // Разом із незареєстрованими транзакціями: у списку вони стоять у день своєї звірки.
+  const ledger = useLedger()
+  const all = ledger?.entries
   const [limit, setLimit] = useState(PAGE)
   // Пошук діє одразу, а в адресу потрапляє із затримкою: браузери обмежують частоту її змін.
   const [search, setSearch] = useState(query.q ?? '')
@@ -63,10 +66,15 @@ export function Records({ query }: { query: Query }) {
   const view = useMemo(() => {
     if (!all) return null
     const scoped = allTime ? all : inRange(all, range.from, range.to)
-    const filtered = filterTransactions(scoped, filter, categories, (id) => categoryName(categoryById.get(id)))
+    const filtered = filterTransactions(scoped, filter, categories, (id) =>
+      id === UNRECORDED_CATEGORY_ID ? t('unrecorded.type') : categoryName(categoryById.get(id)),
+    )
     return { days: groupByDay(filtered), sum: totals(filtered), count: filtered.length, any: scoped.length > 0 }
-  }, [all, allTime, range.from, range.to, filter, categories, categoryById, categoryName])
+  }, [all, allTime, range.from, range.to, filter, categories, categoryById, categoryName, t])
 
+  const unrecordedLabel = `${UNRECORDED_EMOJI} ${t('unrecorded.type')}`
+  // Умовний тип є у фільтрі, лише коли звірка знайшла різницю або він уже вибраний.
+  const hasUnrecorded = ledger ? ledger.unrecorded.some((item) => item.delta !== 0) : false
   const typeOptions = useMemo(() => {
     const options = [{ value: '', label: t('common.all') }]
     for (const kind of filter.kind ? [filter.kind] : KINDS) {
@@ -75,8 +83,11 @@ export function Records({ query }: { query: Query }) {
         for (const child of node.children) options.push({ value: child.id, label: `   ${child.emoji} ${categoryName(child)}` })
       }
     }
+    if (hasUnrecorded || filter.categoryId === UNRECORDED_CATEGORY_ID) {
+      options.push({ value: UNRECORDED_CATEGORY_ID, label: unrecordedLabel })
+    }
     return options
-  }, [categories, filter.kind, categoryName, t])
+  }, [categories, filter.kind, filter.categoryId, hasUnrecorded, unrecordedLabel, categoryName, t])
 
   const memberOptions = [
     { value: '', label: t('common.all') },
@@ -130,7 +141,13 @@ export function Records({ query }: { query: Query }) {
           label={t('records.filterType')}
           value={filter.categoryId ?? ''}
           active={Boolean(filter.categoryId)}
-          text={selectedType ? `${selectedType.emoji} ${categoryName(selectedType)}` : t('records.filterType')}
+          text={
+            filter.categoryId === UNRECORDED_CATEGORY_ID
+              ? unrecordedLabel
+              : selectedType
+                ? `${selectedType.emoji} ${categoryName(selectedType)}`
+                : t('records.filterType')
+          }
           options={typeOptions}
           onChange={(type) => setQuery({ type })}
         />

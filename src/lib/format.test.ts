@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { currencyName, dateRange, dateTime, dayLabel, formatRate, longDate, monthName, monthTitle, shortDate } from './format'
+import {
+  currencyName,
+  dateRange,
+  dateTime,
+  dayLabel,
+  formatRate,
+  longDate,
+  monthName,
+  monthTitle,
+  shortDate,
+  shortDayLabel,
+} from './format'
 
 const plain = (s: string) => s.replace(/[   ]/g, ' ')
 const words = { today: 'Сьогодні', yesterday: 'Вчора' }
@@ -32,6 +43,14 @@ describe('показ дат', () => {
     expect(dayLabel('2026-12-03', '2026-12-05', 'uk-UA', words)).toBe('чт, 3 грудня')
     expect(dayLabel('2026-12-06', '2026-12-05', 'en-GB', words)).toBe('Sun 6 December')
     expect(dayLabel('2025-12-31', '2026-01-02', 'en-GB', words)).toContain('2025')
+  })
+
+  it('день усередині речення: з малої літери, далі коротка дата', () => {
+    expect(shortDayLabel('2026-12-05', '2026-12-05', 'uk-UA', words)).toBe('сьогодні')
+    expect(shortDayLabel('2026-12-04', '2026-12-05', 'uk-UA', words)).toBe('вчора')
+    expect(shortDayLabel('2026-12-03', '2026-12-05', 'uk-UA', words)).toBe('3 груд.')
+    expect(shortDayLabel('2025-12-31', '2026-01-02', 'en-GB', words)).toContain('2025')
+    expect(shortDayLabel('2026-12-05', '2026-12-05', 'en-GB', { today: 'Today', yesterday: 'Yesterday' })).toBe('today')
   })
 
   it('час події й зіпсована мітка', () => {

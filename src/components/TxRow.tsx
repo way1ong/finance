@@ -2,6 +2,7 @@ import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
 import { useFormat } from '../app/queries'
 import { navigate } from '../app/router'
+import { UNRECORDED_EMOJI, checkIdOf } from '../lib/balance'
 import type { Transaction } from '../lib/model'
 import { SHARED_EMOJI } from './Avatar'
 
@@ -10,6 +11,28 @@ export function TxRow({ tx }: { tx: Transaction }) {
   const { t, categoryName } = useI18n()
   const { categoryById, memberById, household } = useData()
   const fmt = useFormat()
+  const amount = (
+    <span>{fmt.money(tx.kind === 'income' ? tx.baseAmount : -tx.baseAmount, tx.kind === 'income' ? 'always' : 'auto')}</span>
+  )
+
+  // Незареєстровані транзакції — не запис, а різниця, знайдена звіркою: дотик відкриває звірку.
+  const checkId = checkIdOf(tx)
+  if (checkId !== null) {
+    return (
+      <button type="button" className="tx-row" onClick={() => navigate(`more/household/check/${checkId}`)}>
+        <span className="tx-emoji">{UNRECORDED_EMOJI}</span>
+        <span className="tx-main">
+          <span className="tx-title tx-title-full">{t(`unrecorded.${tx.kind}`)}</span>
+          <span className="tx-sub">
+            {t('unrecorded.fromCheck')}
+            {tx.note ? ` · ${tx.note}` : ''}
+          </span>
+        </span>
+        <span className={`tx-amount ${tx.kind}`}>{amount}</span>
+      </button>
+    )
+  }
+
   const category = categoryById.get(tx.categoryId)
   const parent = category?.parentId ? categoryById.get(category.parentId) : undefined
   const member = tx.memberId ? memberById.get(tx.memberId) : null
@@ -30,7 +53,7 @@ export function TxRow({ tx }: { tx: Transaction }) {
         </span>
       </span>
       <span className={`tx-amount ${tx.kind}`}>
-        <span>{fmt.money(tx.kind === 'income' ? tx.baseAmount : -tx.baseAmount, tx.kind === 'income' ? 'always' : 'auto')}</span>
+        {amount}
         {foreign && <small>{fmt.moneyIn(tx.amount, tx.currency)}</small>}
       </span>
     </button>

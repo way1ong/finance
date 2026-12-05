@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
+import { useFormat, useLedger, type Ledger } from '../app/queries'
+import { navigate } from '../app/router'
+import { useToday } from '../app/today'
 import { useViewMonth } from '../app/viewMonth'
 import { Avatar } from '../components/Avatar'
 import { Field, Notice, Select, TextInput } from '../components/Fields'
 import { ListRow } from '../components/ListRow'
 import { Page, Section } from '../components/Page'
 import { amountToText } from '../lib/amountInput'
-import { dateRange, monthTitle } from '../lib/format'
+import { balanceOn, lastCheck } from '../lib/balance'
+import { dateRange, monthTitle, shortDayLabel } from '../lib/format'
 import { groupMembers } from '../lib/members'
-import { decimalsOf, parseSignedAmount } from '../lib/money'
+import { decimalsOf, parseAmount, parseSignedAmount } from '../lib/money'
 import { MONTH_START_MAX, MONTH_START_MIN, addMonths, budgetMonthRange, setMonthStart, startDayFor } from '../lib/month'
+import { reserveFor, reserveState, setReserveFund } from '../lib/reserve'
 import { chooseMe } from '../services/onboarding'
 import { updateHousehold } from '../services/store'
 
@@ -29,13 +34,42 @@ function useSavedFlag(): [boolean, () => void] {
 }
 
 export function HouseholdScreen() {
-  const { t } = useI18n()
-  const { members, me } = useData()
+  const { t, locale } = useI18n()
+  const { household, members, me } = useData()
+  const fmt = useFormat()
+  const today = useToday()
+  const ledger = useLedger()
   const people = groupMembers(members).people
+
+  if (!ledger) {
+    return (
+      <Page title={t('more.household')} back="more">
+        {null}
+      </Page>
+    )
+  }
+  const balance = balanceOn(household, ledger.transactions, ledger.checks, today)
+  const checked = lastCheck(household, ledger.checks, today)
 
   return (
     <Page title={t('more.household')} back="more">
-      <OpeningSection />
+      <Section title={t('household.balance')}>
+        <ListRow label={t('overview.balance')} value={<span className={balance < 0 ? 'neg' : ''}>{fmt.money(balance)}</span>} />
+        <ListRow
+          label={t('household.check')}
+          detail={
+            checked
+              ? t('household.checkLast', {
+                  date: shortDayLabel(checked.date, today, locale, { today: t('common.today'), yesterday: t('common.yesterday') }),
+                })
+              : t('household.checkNever')
+          }
+          chevron
+          onClick={() => navigate('more/household/check')}
+        />
+      </Section>
+      <ReserveSection balance={balance} />
+      <OpeningSection ledger={ledger} />
       <MonthStartSection />
       <Section title={t('household.me')} hint={t('household.meHint')}>
         {people.map((member) => (
@@ -52,9 +86,71 @@ export function HouseholdScreen() {
   )
 }
 
-function OpeningSection() {
+/** Резервний фонд: сума, яка має лишатися на балансі. Нова сума діє з поточного бюджетного місяця. */
+function ReserveSection({ balance }: { balance: number }) {
+  const { t, locale } = useI18n()
+  const { household, reserveFund } = useData()
+  const { current } = useViewMonth()
+  const fmt = useFormat()
+  const decimals = decimalsOf(household.baseCurrency)
+  const saved = reserveFor(current, reserveFund)
+  const [text, setText] = useState(() => (saved === 0 ? '' : amountToText(saved, decimals, locale)))
+  const [invalid, setInvalid] = useState(false)
+  const [done, markDone] = useSavedFlag()
+
+  const amount = text.trim() === '' ? 0 : parseAmount(text, decimals)
+  const changed = amount !== saved
+  const state = amount === null ? null : reserveState(balance, amount)
+
+  const save = async () => {
+    if (amount === null) return setInvalid(true)
+    setInvalid(false)
+    await updateHousehold({ reserveFund: setReserveFund(reserveFund, current, amount) })
+    markDone()
+  }
+
+  return (
+    <Section title={t('household.reserve')} hint={t('household.reserveHint')}>
+      <div className="form-fields in-card">
+        <Field
+          label={`${t('household.reserveAmount')}, ${household.baseCurrency}`}
+          error={invalid && amount === null ? t('household.invalidAmount') : undefined}
+        >
+          <TextInput
+            value={text}
+            inputMode="decimal"
+            placeholder="0"
+            enterKeyHint="done"
+            onChange={(e) => {
+              setInvalid(false)
+              setText(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+        </Field>
+        {state && state.kind !== 'none' && (
+          <div className={`preview${state.kind === 'breached' ? ' preview-warn' : ''}`} role="status">
+            {state.kind === 'breached'
+              ? t('household.reserveShort', { balance: fmt.money(balance), amount: fmt.money(state.shortfall) })
+              : t('household.reservePreview', { balance: fmt.money(balance), free: fmt.money(state.free) })}
+          </div>
+        )}
+        <button type="button" className="button" disabled={!changed} onClick={() => void save()}>
+          {t('common.save')}
+        </button>
+        {done && <Notice kind="success">{t('household.saved')}</Notice>}
+      </div>
+    </Section>
+  )
+}
+
+function OpeningSection({ ledger }: { ledger: Ledger }) {
   const { t, locale } = useI18n()
   const { household } = useData()
+  // Після першої чинної звірки залишок рахується від неї, а не від початкового.
+  const checkedOnce = ledger.unrecorded.length > 0
   const decimals = decimalsOf(household.baseCurrency)
   const [text, setText] = useState(() =>
     household.openingBalance === 0 ? '' : amountToText(household.openingBalance, decimals, locale),
@@ -74,7 +170,7 @@ function OpeningSection() {
   }
 
   return (
-    <Section title={t('household.opening')} hint={t('household.openingHint')}>
+    <Section title={t('household.opening')} hint={checkedOnce ? t('household.openingChecked') : t('household.openingHint')}>
       <div className="form-fields in-card">
         <Field
           label={`${t('household.openingBalance')}, ${household.baseCurrency}`}

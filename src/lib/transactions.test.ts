@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Category, Transaction } from './model'
 import {
-  balanceOn,
   filterTransactions,
   groupByDay,
   inRange,
@@ -92,35 +91,6 @@ describe('inRange', () => {
       tx({ id: 'e', date: '2026-12-20', deleted: true }),
     ]
     expect(inRange(list, '2026-12-10', '2027-01-09').map((t) => t.id)).toEqual(['b', 'c'])
-  })
-})
-
-describe('balanceOn', () => {
-  const list = [
-    tx({ date: '2026-11-30', kind: 'income', amount: 1000 }),
-    tx({ date: '2026-12-01', kind: 'income', amount: 500000 }),
-    tx({ date: '2026-12-03', amount: 120000 }),
-    tx({ date: '2026-12-05', amount: 30000 }),
-    tx({ date: '2026-12-06', amount: 7000 }),
-    tx({ date: '2026-12-04', amount: 99999, deleted: true }),
-  ]
-
-  it('початковий залишок плюс рух від дати початку до сьогодні', () => {
-    const household = { openingBalance: 200000, openingDate: '2026-12-01' }
-    expect(balanceOn(household, list, '2026-12-05')).toBe(200000 + 500000 - 120000 - 30000)
-  })
-
-  it('без дати початку рахує всі записи', () => {
-    expect(balanceOn({ openingBalance: 0, openingDate: null }, list, '2026-12-05')).toBe(1000 + 500000 - 150000)
-  })
-
-  it('майбутні записи в залишок не входять', () => {
-    const household = { openingBalance: 0, openingDate: null }
-    expect(balanceOn(household, list, '2026-12-06') - balanceOn(household, list, '2026-12-05')).toBe(-7000)
-  })
-
-  it('може бути від\'ємним', () => {
-    expect(balanceOn({ openingBalance: 0, openingDate: '2026-12-02' }, list, '2026-12-05')).toBe(-150000)
   })
 })
 
