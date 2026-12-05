@@ -4,13 +4,18 @@ import {
   dateRange,
   dateTime,
   dayLabel,
+  dayMonth,
   formatRate,
   longDate,
   monthName,
+  monthPhrase,
   monthTitle,
+  monthWord,
   shortDate,
   shortDateTime,
   shortDayLabel,
+  shortMonth,
+  weekdayName,
 } from './format'
 
 const plain = (s: string) => s.replace(/[   ]/g, ' ')
@@ -20,9 +25,29 @@ describe('показ дат', () => {
   it('назва й заголовок місяця з великої літери, без «р.»', () => {
     expect(monthName(12, 'uk-UA')).toBe('Грудень')
     expect(monthName(1, 'en-GB')).toBe('January')
+    // Посеред речення назва місяця пишеться так, як заведено в мові.
+    expect(monthWord(12, 'uk-UA')).toBe('грудень')
+    expect(monthWord(1, 'en-GB')).toBe('January')
+    expect(monthWord(9, 'hu-HU')).toBe('szeptember')
+    expect(monthPhrase('2026-12', 'uk-UA')).toBe('грудень 2026')
+    expect(monthPhrase('2026-12', 'en-GB')).toBe('December 2026')
+    expect(monthPhrase('2026-12', 'hu-HU')).toBe('2026. december')
     expect(monthTitle('2026-12', 'uk-UA')).toBe('Грудень 2026')
     expect(monthTitle('2026-12', 'en-GB')).toBe('December 2026')
     expect(monthTitle('2026-12', 'hu-HU')).toBe('2026. december')
+  })
+
+  it('день із місяцем, день тижня й коротка назва місяця', () => {
+    expect(dayMonth('2027-03-14', 'uk-UA')).toBe('14 березня')
+    expect(dayMonth('2027-03-14', 'en-GB')).toBe('14 March')
+    expect(dayMonth('2027-03-14', 'hu-HU')).toBe('március 14.')
+    expect(weekdayName('2026-12-04', 'en-GB')).toBe('Friday')
+    expect(weekdayName('2026-12-04', 'uk-UA')).toBe('пʼятниця')
+    expect(weekdayName('2026-12-04', 'hu-HU')).toBe('péntek')
+    expect(shortMonth('2026-12', 'en-GB')).toBe('Dec')
+    expect(shortMonth('2026-12', 'en-GB', 2026)).toBe('Dec')
+    expect(shortMonth('2027-01', 'en-GB', 2026)).toBe('Jan 2027')
+    expect(shortMonth('2026-12', 'uk-UA')).toBe('Груд.')
   })
 
   it('коротка дата показує рік лише для іншого року', () => {

@@ -178,8 +178,13 @@ export function recentCategoryIds(list: readonly Transaction[], kind: Kind, limi
   return out
 }
 
-/** Типи й персонажі, на які посилається хоч один запис (для правила «прибрати чи архівувати»). */
-export function usedIds(list: readonly Transaction[]): { categories: Set<string>; members: Set<string> } {
+/**
+ * Типи й персонажі, на які посилається хоч один запис (для правила «прибрати чи архівувати»).
+ * Плановий платіж тримає свій тип і персонажа так само, як запис.
+ */
+export function usedIds(
+  list: readonly Pick<Transaction, 'deleted' | 'categoryId' | 'memberId'>[],
+): { categories: Set<string>; members: Set<string> } {
   const categories = new Set<string>()
   const members = new Set<string>()
   for (const t of list) {

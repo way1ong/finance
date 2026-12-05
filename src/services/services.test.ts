@@ -9,8 +9,8 @@ import { FORMAT_VERSION, buildLegacyExport, parseExport } from '../lib/exchange'
 import { generateFakeData } from '../lib/fakeData'
 import { sortMembers } from '../lib/members'
 import { acceptAll, type MergeChoice, type MergePlan } from '../lib/merge'
-import { HOUSEHOLD_ID, TABLE_NAMES, type Tables } from '../lib/model'
-import { setMonthStart } from '../lib/month'
+import { HOUSEHOLD_ID, TABLE_NAMES, budgetId, occurrenceId, type Tables } from '../lib/model'
+import { FIRST_MONTH, setMonthStart } from '../lib/month'
 import { reserveFor, setReserveFund } from '../lib/reserve'
 import {
   MAX_IMPORT_BYTES,
@@ -33,6 +33,7 @@ import {
   NoRateError,
   addRate,
   deleteBalanceCheck,
+  deletePlanItem,
   deleteRate,
   deleteTransaction,
   moveCategory,
@@ -41,10 +42,15 @@ import {
   restoreCategory,
   restoreMember,
   saveBalanceCheck,
+  saveBudget,
   saveCategory,
   saveMember,
+  saveOccurrence,
+  savePlanItem,
   saveTransaction,
+  setPlanItemActive,
   updateHousehold,
+  type PlanItemInput,
   type TransactionInput,
 } from './store'
 
@@ -62,10 +68,16 @@ const fresh: FreshStart = {
   reserveFund: 0,
 }
 
-/** Таблиці такими, якими вони були у форматі 1 і в базі версії 2: без звірок і без резервного фонду. */
+/** Таблиці такими, якими вони були у форматі 2 і в базі версії 3: без плану й лімітів, записи без платежів. */
+function toV2(tables: Tables): Record<string, unknown[]> {
+  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = tables
+  return { ...rest, transactions: transactions.map((t) => ({ ...t, planItemId: null, dueDate: null })) }
+}
+
+/** Таблиці такими, якими вони були у форматі 1 і в базі версії 2: ще й без звірок і без резервного фонду. */
 function toV1(tables: Tables): Record<string, unknown[]> {
-  const { balanceChecks: _checks, household, ...rest } = tables
-  return { ...rest, household: household.map(({ reserveFund: _fund, ...row }) => row) }
+  const { balanceChecks: _checks, household, ...rest } = toV2(tables)
+  return { ...rest, household: (household as Tables['household']).map(({ reserveFund: _fund, ...row }) => row) }
 }
 
 const expense = (over: Partial<TransactionInput> = {}): TransactionInput => ({
@@ -713,7 +725,7 @@ describe('експорт і відновлення', () => {
     await chooseMe(fake.meId)
     await updateHousehold({ reserveFund: setReserveFund(after.household[0]!.reserveFund, '2026-12', 400_000) })
     await saveBalanceCheck({ amount: 1_000_000, note: '' })
-    expect((await prepareExport('0.3.0')).text).toContain('"formatVersion":2')
+    expect((await prepareExport('0.3.0')).text).toContain(`"formatVersion":${FORMAT_VERSION}`)
   })
 
   it('звірки й резервний фонд ідуть у файл і повертаються з нього', async () => {
@@ -1089,12 +1101,15 @@ describe('оновлення бази з версії 2', () => {
     expect(household.updatedAt).toBe(fake.tables.household[0]!.updatedAt)
     expect(await upgraded.balanceChecks.count()).toBe(0)
     expect(await upgraded.transactions.count()).toBe(fake.tables.transactions.length)
-    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(fake.tables.transactions[0])
+    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(v1.transactions![0])
+    expect(await upgraded.planItems.count()).toBe(0)
     expect((await upgraded.local.get('wallpaper'))?.value).toEqual({ mode: 'all' })
 
     // Знімок для «скасувати відновлення» теж оновлено: він має повертатися в базу цієї версії.
     const snapshot = (await upgraded.snapshots.get('lastImport'))!
     expect(snapshot.tables.balanceChecks).toEqual([])
+    expect(snapshot.tables.planItems).toEqual([])
+    expect(snapshot.tables.budgets).toEqual([])
     expect(snapshot.tables.household[0]!.reserveFund).toEqual([])
     expect(snapshot.tables.transactions).toHaveLength(fake.tables.transactions.length)
 
@@ -1151,5 +1166,318 @@ describe('оновлення бази з версії 2', () => {
     await seedV2()
     expect((await checkMigration('0.3.0', name))?.language).toBeNull()
     await Dexie.delete(name)
+  })
+})
+
+describe('оновлення бази з версії 3', () => {
+  const name = 'finance-upgrade-v3-test'
+  const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+  const v2 = toV2(fake.tables)
+
+  /** База такою, якою її створював випуск 0.4.0. */
+  async function seedV3(options: { snapshot?: boolean } = {}) {
+    await Dexie.delete(name)
+    const old = new Dexie(name)
+    old.version(1).stores({ local: 'key', wallpapers: 'id' })
+    old.version(2).stores({
+      members: 'id',
+      categories: 'id',
+      transactions: 'id, date, createdAt',
+      rates: 'id',
+      household: 'id',
+      snapshots: 'key',
+    })
+    old.version(3).stores({ balanceChecks: 'id, date' })
+    await old.open()
+    for (const [table, rows] of Object.entries(v2)) await old.table(table).bulkPut(rows)
+    await old.table('local').bulkPut([
+      { key: 'deviceId', value: 'device-old' },
+      { key: 'memberId', value: fake.meId },
+      { key: 'language', value: 'uk' },
+    ])
+    if (options.snapshot) {
+      await old.table('snapshots').put({ key: 'lastImport', takenAt: '2026-12-01T10:00:00.000Z', tables: v2, memberId: null, importHistory: {} })
+    }
+    old.close()
+  }
+
+  it('пропонує копію у форматі 2 з усіма даними; сама перевірка базу не змінює', async () => {
+    await seedV3()
+    const pending = await checkMigration('0.5.0', name, new Date(2026, 11, 5, 15, 42))
+    expect(pending?.from).toBe(3)
+    expect(pending!.language).toBe('uk')
+    const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; tables: Record<string, unknown[]> }
+    expect(raw.formatVersion).toBe(2)
+    expect(Object.keys(raw.tables).sort()).toEqual(['balanceChecks', 'categories', 'household', 'members', 'rates', 'transactions'])
+    expect(raw.tables.balanceChecks).toHaveLength(fake.tables.balanceChecks.length)
+
+    // Копію відкриє і ця версія застосунку.
+    const parsed = parseExport(pending!.copy.text)
+    expect(parsed.ok && parsed.file.tables.transactions.length).toBe(fake.tables.transactions.length)
+
+    const peek = new Dexie(name)
+    await peek.open()
+    expect(peek.verno).toBe(3)
+    peek.close()
+    await Dexie.delete(name)
+  })
+
+  it('оновлення додає порожні таблиці плану, наявні записи не змінюються', async () => {
+    await seedV3({ snapshot: true })
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    expect(await upgraded.planItems.count()).toBe(0)
+    expect(await upgraded.occurrences.count()).toBe(0)
+    expect(await upgraded.budgets.count()).toBe(0)
+    expect(await upgraded.transactions.count()).toBe(fake.tables.transactions.length)
+    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(v2.transactions![0])
+    expect(await upgraded.household.get(HOUSEHOLD_ID)).toEqual(fake.tables.household[0])
+    expect(await upgraded.balanceChecks.count()).toBe(fake.tables.balanceChecks.length)
+
+    // Знімок для «скасувати імпорт» теж має таблиці плану: він повертається в базу цієї версії.
+    const snapshot = (await upgraded.snapshots.get('lastImport'))!
+    expect(snapshot.tables.planItems).toEqual([])
+    expect(snapshot.tables.occurrences).toEqual([])
+    expect(snapshot.tables.budgets).toEqual([])
+    expect(snapshot.tables.transactions).toHaveLength(fake.tables.transactions.length)
+
+    // Пошук оплат за плановим платежем: записи без платежу в індекс не потрапляють.
+    expect(await upgraded.transactions.orderBy('planItemId').count()).toBe(0)
+    const paid = { ...fake.tables.transactions[0]!, id: 'paid-1', planItemId: 'item-1', dueDate: '2026-12-01' }
+    await upgraded.transactions.put(paid)
+    expect(await upgraded.transactions.orderBy('planItemId').toArray()).toEqual([paid])
+    upgraded.close()
+
+    expect(await checkMigration('0.5.0', name)).toBeNull()
+    await Dexie.delete(name)
+  })
+})
+
+describe('план: платежі, винятки, ліміти', () => {
+  beforeEach(() => startFresh(fresh))
+
+  const today = isoOf(new Date())
+  const rent = (over: Partial<PlanItemInput> = {}): PlanItemInput => ({
+    name: '  Оренда  ',
+    kind: 'expense',
+    categoryId: 'preset.expense.housing.rent',
+    memberId: null,
+    currency: 'HUF',
+    amount: 290_000,
+    amountFrom: null,
+    schedule: { unit: 'month', every: 1, anchorDate: '2099-01-01', weekendShift: 'none' },
+    endDate: null,
+    setAside: false,
+    remindDays: 3,
+    ...over,
+  })
+
+  it('новий платіж: сума на всю історію, ритм із розкладу, позначка «хто вніс»', async () => {
+    const meId = await getLocal<string>('memberId')
+    const id = await savePlanItem(rent())
+    const item = (await db.planItems.get(id))!
+    expect(item.name).toBe('Оренда')
+    expect(item.amounts).toEqual([{ fromMonth: FIRST_MONTH, amount: 290_000 }])
+    expect(item.rhythm).toBe('fixed')
+    expect(item.active).toBe(true)
+    expect(item.startDate).toBeNull()
+    expect(item.createdBy).toBe(meId)
+    expect(item.deleted).toBe(false)
+  })
+
+  it('перша дата в минулому: платіж очікується від сьогодні, минулі дати не стають простроченими', async () => {
+    const id = await savePlanItem(rent({ schedule: { unit: 'month', every: 1, anchorDate: '2020-01-10', weekendShift: 'none' } }))
+    expect((await db.planItems.get(id))!.startDate).toBe(today)
+  })
+
+  it('разовий платіж із датою в минулому лишається на своїй даті: він одразу прострочений, а не зникає', async () => {
+    const id = await savePlanItem(rent({ schedule: { unit: 'once', every: 1, anchorDate: '2020-01-10', weekendShift: 'none' } }))
+    expect((await db.planItems.get(id))!.startDate).toBeNull()
+    // Після паузи разовий платіж теж повертається на свою дату.
+    await setPlanItemActive(id, false)
+    await setPlanItemActive(id, true)
+    expect((await db.planItems.get(id))!).toMatchObject({ active: true, startDate: null })
+    // Розклад із повторенням і першою датою в минулому починається від сьогодні.
+    await savePlanItem(rent({ schedule: { unit: 'month', every: 1, anchorDate: '2020-01-10', weekendShift: 'none' } }), id)
+    expect((await db.planItems.get(id))!.startDate).toBe(today)
+    await savePlanItem(rent({ schedule: { unit: 'once', every: 1, anchorDate: '2020-01-10', weekendShift: 'none' } }), id)
+    expect((await db.planItems.get(id))!.startDate).toBeNull()
+  })
+
+  it('ритм: раз на пів року — періодичний, один раз — разовий без кроку й останньої дати', async () => {
+    const half = await savePlanItem(
+      rent({ schedule: { unit: 'month', every: 6, anchorDate: '2099-03-20', weekendShift: 'none' }, setAside: true }),
+    )
+    expect((await db.planItems.get(half))!).toMatchObject({ rhythm: 'periodic', setAside: true })
+    const once = await savePlanItem(
+      rent({ schedule: { unit: 'once', every: 7, anchorDate: '2099-03-20', weekendShift: 'none' }, endDate: '2099-12-31', setAside: true }),
+    )
+    const item = (await db.planItems.get(once))!
+    expect(item.rhythm).toBe('oneoff')
+    expect(item.schedule.every).toBe(1)
+    expect(item.endDate).toBeNull()
+    // Відкладати частками можна лише на періодичну витрату.
+    expect(item.setAside).toBe(false)
+    const salary = await savePlanItem(
+      rent({ kind: 'income', categoryId: 'preset.income.salary', schedule: { unit: 'year', every: 1, anchorDate: '2099-03-20', weekendShift: 'none' }, setAside: true }),
+    )
+    expect((await db.planItems.get(salary))!.setAside).toBe(false)
+  })
+
+  it('зміна суми з місяця не чіпає минулі місяці; «для всієї історії» лишає одну суму', async () => {
+    const id = await savePlanItem(rent())
+    await savePlanItem(rent({ amount: 310_000, amountFrom: '2027-01' }), id)
+    expect((await db.planItems.get(id))!.amounts).toEqual([
+      { fromMonth: FIRST_MONTH, amount: 290_000 },
+      { fromMonth: '2027-01', amount: 310_000 },
+    ])
+    // Правка без нової суми не стирає зміну, заплановану на майбутній місяць.
+    await savePlanItem(rent({ name: 'Оренда квартири', amount: null }), id)
+    expect((await db.planItems.get(id))!).toMatchObject({ name: 'Оренда квартири' })
+    expect((await db.planItems.get(id))!.amounts).toHaveLength(2)
+    await savePlanItem(rent({ amount: 300_000, amountFrom: null }), id)
+    expect((await db.planItems.get(id))!.amounts).toEqual([{ fromMonth: FIRST_MONTH, amount: 300_000 }])
+    await expect(savePlanItem(rent({ amount: null }))).rejects.toThrow()
+  })
+
+  it('правка без змін не дає нової версії; вид платежу не змінюється', async () => {
+    const id = await savePlanItem(rent())
+    const before = (await db.planItems.get(id))!
+    await savePlanItem(rent(), id)
+    expect((await db.planItems.get(id))!.rev).toBe(before.rev)
+    await savePlanItem(rent({ kind: 'income', name: 'Оренда-2' }), id)
+    expect((await db.planItems.get(id))!).toMatchObject({ kind: 'expense', name: 'Оренда-2' })
+  })
+
+  it('зміна дат розкладу на минулі починає платіж від сьогодні; інші правки дату початку не чіпають', async () => {
+    const id = await savePlanItem(rent())
+    await savePlanItem(rent({ remindDays: 5, schedule: { unit: 'month', every: 1, anchorDate: '2099-01-01', weekendShift: 'before' } }), id)
+    expect((await db.planItems.get(id))!.startDate).toBeNull()
+    await savePlanItem(rent({ schedule: { unit: 'month', every: 1, anchorDate: '2020-01-05', weekendShift: 'none' } }), id)
+    expect((await db.planItems.get(id))!.startDate).toBe(today)
+  })
+
+  it('пауза й повернення: після повернення платіж очікується від сьогодні', async () => {
+    const id = await savePlanItem(rent({ schedule: { unit: 'month', every: 1, anchorDate: '2020-01-10', weekendShift: 'none' } }))
+    await db.planItems.update(id, { startDate: '2020-01-10' })
+    await setPlanItemActive(id, false)
+    expect((await db.planItems.get(id))!).toMatchObject({ active: false, startDate: '2020-01-10' })
+    await setPlanItemActive(id, true)
+    expect((await db.planItems.get(id))!).toMatchObject({ active: true, startDate: today })
+  })
+
+  it('неправильний платіж у базу не потрапляє', async () => {
+    await expect(savePlanItem(rent({ name: '   ' }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ amount: 10.5 }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ remindDays: 400 }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ schedule: { unit: 'month', every: 0, anchorDate: '2099-01-01', weekendShift: 'none' } }))).rejects.toThrow()
+    await expect(savePlanItem(rent(), 'missing')).rejects.toThrow()
+    expect(await db.planItems.count()).toBe(0)
+  })
+
+  it('«Сплачено»: запис позначається платежем і датою за розкладом; зв\'язок знімається й лишається при правці', async () => {
+    const itemId = await savePlanItem(rent())
+    const txId = await saveTransaction(expense({ amount: 290_000, planItemId: itemId, dueDate: '2099-01-01' }))
+    expect((await db.transactions.get(txId))!).toMatchObject({ planItemId: itemId, dueDate: '2099-01-01' })
+    // Правка без полів плану зв'язку не чіпає.
+    await saveTransaction(expense({ amount: 291_000 }), txId)
+    expect((await db.transactions.get(txId))!).toMatchObject({ amount: 291_000, planItemId: itemId, dueDate: '2099-01-01' })
+    // Пошук оплат за плановим платежем.
+    expect((await db.transactions.orderBy('planItemId').toArray()).map((t) => t.id)).toEqual([txId])
+    await saveTransaction(expense({ amount: 291_000, planItemId: null, dueDate: null }), txId)
+    expect((await db.transactions.get(txId))!).toMatchObject({ planItemId: null, dueDate: null })
+    // Платіж без дати за розкладом — не зв'язок.
+    const loose = await saveTransaction(expense({ planItemId: itemId, dueDate: null }))
+    expect((await db.transactions.get(loose))!.planItemId).toBeNull()
+  })
+
+  it('виняток: інша дата, інша сума, пропуск; сталий id; без відмінностей прибирається', async () => {
+    const itemId = await savePlanItem(rent())
+    const due = '2099-02-01'
+    await saveOccurrence(itemId, due, { date: '2099-02-05' })
+    const id = occurrenceId(itemId, due)
+    expect((await db.occurrences.get(id))!).toMatchObject({ planItemId: itemId, dueDate: due, date: '2099-02-05', skipped: false, amount: null })
+    await saveOccurrence(itemId, due, { amount: 300_000 })
+    expect((await db.occurrences.get(id))!).toMatchObject({ date: '2099-02-05', amount: 300_000 })
+    await saveOccurrence(itemId, due, { skipped: true })
+    expect((await db.occurrences.get(id))!).toMatchObject({ date: '2099-02-05', amount: 300_000, skipped: true })
+    expect(await db.occurrences.count()).toBe(1)
+
+    await saveOccurrence(itemId, due, { date: null, amount: null, skipped: false })
+    expect((await db.occurrences.get(id))!.deleted).toBe(true)
+    // Той самий раз змінюють знову: запис повертається, а не створюється другий.
+    await saveOccurrence(itemId, due, { skipped: true })
+    expect((await db.occurrences.get(id))!).toMatchObject({ deleted: false, skipped: true, date: null, amount: null })
+    expect(await db.occurrences.count()).toBe(1)
+  })
+
+  it('дата, що збігається з розкладом, — не виняток', async () => {
+    // 2099-08-01 — субота; за правилом «на п'ятницю перед» платіж очікується 31 липня.
+    const itemId = await savePlanItem(rent({ schedule: { unit: 'month', every: 1, anchorDate: '2099-01-01', weekendShift: 'before' } }))
+    await saveOccurrence(itemId, '2099-08-01', { date: '2099-07-31' })
+    expect(await db.occurrences.count()).toBe(0)
+    await saveOccurrence(itemId, '2099-08-01', { date: '2099-08-03' })
+    expect((await db.occurrences.get(occurrenceId(itemId, '2099-08-01')))!.date).toBe('2099-08-03')
+    await expect(saveOccurrence('missing', '2099-08-01', { skipped: true })).rejects.toThrow()
+  })
+
+  it('прибраний платіж лишається з позначкою, а його оплати — звичайними записами', async () => {
+    const itemId = await savePlanItem(rent())
+    const txId = await saveTransaction(expense({ planItemId: itemId, dueDate: '2099-01-01' }))
+    await deletePlanItem(itemId)
+    expect((await db.planItems.get(itemId))!.deleted).toBe(true)
+    expect((await db.transactions.get(txId))!.deleted).toBe(false)
+    await expect(saveOccurrence(itemId, '2099-02-01', { skipped: true })).rejects.toThrow()
+  })
+
+  it('тип і персонаж із плановим платежем не видаляються, а йдуть в архів', async () => {
+    const cat = (await db.members.toArray()).find((m) => m.name === 'Мурчик')!
+    await savePlanItem(rent({ name: 'Щеплення', categoryId: 'preset.expense.pets.vet', memberId: cat.id }))
+    expect(await removeMember(cat.id)).toBe('archive')
+    const plan = await removeCategory('preset.expense.pets')
+    expect(plan.archive.sort()).toEqual(['preset.expense.pets', 'preset.expense.pets.vet'])
+    expect(plan.remove).toContain('preset.expense.pets.petfood')
+  })
+
+  it('ліміт: діє з вибраного місяця, минулі лишаються; нуль знімає; без сум прибирається', async () => {
+    const food = 'preset.expense.food'
+    await saveBudget(food, 200_000, '2026-10')
+    const id = budgetId(food)
+    expect((await db.budgets.get(id))!).toMatchObject({ categoryId: food, amounts: [{ fromMonth: '2026-10', amount: 200_000 }] })
+    await saveBudget(food, 215_000, '2026-12')
+    expect((await db.budgets.get(id))!.amounts).toEqual([
+      { fromMonth: '2026-10', amount: 200_000 },
+      { fromMonth: '2026-12', amount: 215_000 },
+    ])
+    await saveBudget(food, 0, '2027-02')
+    expect((await db.budgets.get(id))!.amounts).toHaveLength(3)
+    expect((await db.budgets.get(id))!.deleted).toBe(false)
+    // Нуль від найпершого місяця не лишає жодної суми: ліміт прибирається.
+    await saveBudget(food, 0, '2026-10')
+    expect((await db.budgets.get(id))!.deleted).toBe(true)
+    await saveBudget(food, 180_000, '2027-01')
+    expect((await db.budgets.get(id))!).toMatchObject({ deleted: false, amounts: [{ fromMonth: '2027-01', amount: 180_000 }] })
+    expect(await db.budgets.count()).toBe(1)
+    await expect(saveBudget(food, -5, '2027-01')).rejects.toThrow()
+  })
+
+  it('план і ліміти йдуть у файл обміну й повертаються з нього', async () => {
+    const itemId = await savePlanItem(rent())
+    await saveOccurrence(itemId, '2099-02-01', { skipped: true })
+    await saveBudget('preset.expense.food', 200_000, '2026-12')
+    await saveTransaction(expense({ planItemId: itemId, dueDate: '2099-01-01' }))
+    const before = await readTables()
+    const check = checkImport((await prepareExport('0.5.0')).text)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    expect(check.file.tables.planItems).toEqual(before.planItems)
+    await wipe()
+    await restoreFromFile(check.file)
+    const after = await readTables()
+    expect(after.planItems.map((r) => r.id)).toEqual(before.planItems.map((r) => r.id))
+    expect(after.occurrences).toHaveLength(1)
+    expect(after.budgets).toHaveLength(1)
+    expect(after.transactions[0]!).toMatchObject({ planItemId: itemId, dueDate: '2099-01-01' })
   })
 })

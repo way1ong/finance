@@ -13,6 +13,7 @@ import type { PreparedExport } from './exchange'
 /** Чим була кожна попередня версія бази: формат файлу обміну й таблиці, що синхронізуються. */
 const LEGACY: Record<number, { formatVersion: number; tables: readonly string[] }> = {
   2: { formatVersion: 1, tables: ['members', 'categories', 'transactions', 'rates', 'household'] },
+  3: { formatVersion: 2, tables: ['members', 'categories', 'transactions', 'rates', 'balanceChecks', 'household'] },
 }
 
 export interface PendingMigration {

@@ -77,6 +77,8 @@ const formatters = new Map<string, Intl.NumberFormat>()
 /** Сума з позначкою валюти за правилами мови: `12 345 Ft`, `€1,234.50`. */
 export function formatMoney(minor: number, currency: string, locale: string, sign: SignDisplay = 'auto'): string {
   const decimals = decimalsOf(currency)
+  // Нуль зі знаком мінус (наприклад, «−0» як протилежне до нуля) показується звичайним нулем.
+  const value = minor === 0 ? 0 : minor / 10 ** decimals
   const key = `${locale}|${currency}|${sign}`
   let fmt = formatters.get(key)
   if (!fmt) {
@@ -93,11 +95,11 @@ export function formatMoney(minor: number, currency: string, locale: string, sig
     } catch {
       // Код валюти, якого не знає Intl: число й код після нього.
       const plain = new Intl.NumberFormat(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
-      return `${plain.format(minor / 10 ** decimals)} ${currency}`
+      return `${plain.format(value)} ${currency}`
     }
     formatters.set(key, fmt)
   }
-  return fmt.format(minor / 10 ** decimals)
+  return fmt.format(value)
 }
 
 const symbols = new Map<string, string>()

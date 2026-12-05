@@ -1,3 +1,4 @@
+import type { AmountRule } from './amounts'
 import type { IsoDate } from './date'
 import type { MonthStartRule } from './month'
 import type { ReserveRule } from './reserve'
@@ -74,9 +75,74 @@ export interface Transaction extends SyncFields {
   /** Чий запис; `null` — «Спільне». */
   memberId: string | null
   note: string
-  /** Заповнюються з етапу 3: платіж за цю дату сплачено. */
+  /** Плановий платіж, за який це оплата; разом із `dueDate` означає «платіж за цю дату сплачено». */
   planItemId: string | null
+  /** Дата платежу за розкладом (ключ разу), а не день, коли заплачено: той стоїть у `date`. */
   dueDate: IsoDate | null
+}
+
+export const SCHEDULE_UNITS = ['once', 'week', 'month', 'year'] as const
+export type ScheduleUnit = (typeof SCHEDULE_UNITS)[number]
+
+export const WEEKEND_SHIFTS = ['none', 'before', 'after'] as const
+export type WeekendShift = (typeof WEEKEND_SHIFTS)[number]
+
+/** Розклад: дати платежів обчислюються з нього й окремо не зберігаються. */
+export interface Schedule {
+  unit: ScheduleUnit
+  /** Кожні скільки тижнів, місяців чи років; для `once` — 1. */
+  every: number
+  /** Перша дата за розкладом; від неї відлічуються всі наступні. */
+  anchorDate: IsoDate
+  /** Куди переноситься дата, що випала на суботу чи неділю. */
+  weekendShift: WeekendShift
+}
+
+/** Плановий, періодичний або запланований разовий платіж чи надходження. */
+export interface PlanItem extends SyncFields {
+  name: string
+  kind: Kind
+  categoryId: string
+  /** Випливає з розкладу: щомісяця — `fixed`, рідше — `periodic`, один раз — `oneoff`. */
+  rhythm: Rhythm
+  /** Чий платіж; `null` — «Спільне». */
+  memberId: string | null
+  currency: string
+  /** Сума в мінімальних одиницях `currency`; нова сума діє з вибраного бюджетного місяця. */
+  amounts: AmountRule[]
+  schedule: Schedule
+  /** З якого дня платіж у плані: раніші дати за розкладом не очікуються. `null` — з першої дати розкладу. */
+  startDate: IsoDate | null
+  /** Остання дата за розкладом (кредит, розстрочка); `null` — без кінця. */
+  endDate: IsoDate | null
+  /** Чи відкладати суму періодичного платежу рівними частками. */
+  setAside: boolean
+  /** За скільки днів до дати платіж виділяється як близький. */
+  remindDays: number
+  /** Призупинений платіж у плані не очікується; уже сплачене лишається в історії. */
+  active: boolean
+}
+
+/**
+ * Виняток для однієї дати планового платежу: інша дата, інша сума або пропуск.
+ * Ключ разу — `dueDate` з розкладу; `id` сталий (`occ:<платіж>:<дата>`), тож два телефони
+ * не створюють двох винятків для того самого разу.
+ */
+export interface Occurrence extends SyncFields {
+  planItemId: string
+  dueDate: IsoDate
+  /** Дата, на яку платіж очікується саме цього разу; `null` — за розкладом. */
+  date: IsoDate | null
+  skipped: boolean
+  /** Сума саме цього разу в мінімальних одиницях валюти платежу; `null` — як у платежі. */
+  amount: number | null
+}
+
+/** Місячний ліміт змінних витрат типу; `id` сталий (`budget:<тип>`). */
+export interface Budget extends SyncFields {
+  categoryId: string
+  /** У мінімальних одиницях базової валюти; 0 знімає ліміт із цього місяця. */
+  amounts: AmountRule[]
 }
 
 /** Курс валюти, введений вручну: діє з `fromDate` до наступного запису цієї валюти. */
@@ -114,20 +180,38 @@ export interface Household extends SyncFields {
 
 export const HOUSEHOLD_ID = 'household'
 
+export const occurrenceId = (planItemId: string, dueDate: IsoDate) => `occ:${planItemId}:${dueDate}`
+export const budgetId = (categoryId: string) => `budget:${categoryId}`
+
 export interface Tables {
   members: Member[]
   categories: Category[]
   transactions: Transaction[]
+  planItems: PlanItem[]
+  occurrences: Occurrence[]
+  budgets: Budget[]
   rates: Rate[]
   balanceChecks: BalanceCheck[]
   household: Household[]
 }
 
-export const TABLE_NAMES = ['members', 'categories', 'transactions', 'rates', 'balanceChecks', 'household'] as const
+export const TABLE_NAMES = [
+  'members',
+  'categories',
+  'transactions',
+  'planItems',
+  'occurrences',
+  'budgets',
+  'rates',
+  'balanceChecks',
+  'household',
+] as const
 export type TableName = (typeof TABLE_NAMES)[number]
 
 export function emptyTables(): Tables {
-  return { members: [], categories: [], transactions: [], rates: [], balanceChecks: [], household: [] }
+  const out = {} as Record<TableName, unknown[]>
+  for (const name of TABLE_NAMES) out[name] = []
+  return out as unknown as Tables
 }
 
 /** Записи без видалених. */

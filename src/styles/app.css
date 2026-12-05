@@ -16,6 +16,7 @@
   --positive: #15803d;
   --positive-soft: rgba(22, 163, 74, 0.14);
   --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.12);
   --veil: #f2f2f7;
   --radius: 14px;
   --tabbar-h: 58px;
@@ -39,6 +40,7 @@
     --positive: #4ade80;
     --positive-soft: rgba(74, 222, 128, 0.16);
     --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.16);
     --veil: #000000;
   }
 }
@@ -232,6 +234,7 @@ html.has-wallpaper .day-net,
 html.has-wallpaper .page-lead,
 html.has-wallpaper .page-body > .form-meta,
 html.has-wallpaper .section-title-row .link,
+html.has-wallpaper .section-sum,
 html.has-wallpaper .import-body .section > .link {
   align-self: flex-start;
   width: fit-content;
@@ -816,6 +819,12 @@ input[type='date']::-webkit-date-and-time-value {
 
 .input-row .input {
   flex: 1;
+}
+
+/* Список валют поруч із сумою займає стільки місця, скільки йому треба. */
+.input-row .select {
+  flex: none;
+  width: auto;
 }
 
 .input-row .button {
@@ -1974,4 +1983,403 @@ html.has-wallpaper .merge-item .segmented {
 
 .import-body .link:disabled {
   opacity: 0.45;
+}
+
+/* ---------- План ---------- */
+
+/* Розділи вкладки: календар, платежі, ліміти, прогноз. */
+.plan-tabs {
+  margin-top: 4px;
+}
+
+.section-sum {
+  font-size: 0.92rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Календар на 12 місяців: три місяці в ряд. */
+.plan-calendar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+
+.plan-month {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-month:active {
+  background: var(--accent-soft);
+}
+
+.plan-month-name {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.plan-month strong {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Місяць, де сума платежів помітно більша за середню. */
+.plan-month.heavy {
+  border-color: transparent;
+  background: var(--warning-soft);
+}
+
+.plan-month.heavy .plan-month-name,
+.plan-month.heavy strong {
+  color: var(--warning);
+}
+
+.plan-month.selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Раз планового платежу: кольоровий край і підпис кажуть, що з ним зараз. */
+.plan-row {
+  --edge: transparent;
+  box-shadow: inset 4px 0 0 var(--edge);
+}
+
+.tx-row + .plan-row {
+  box-shadow:
+    inset 4px 0 0 var(--edge),
+    inset 0 1px 0 var(--line);
+}
+
+.plan-row .tx-sub {
+  white-space: normal;
+}
+
+.plan-row.tone-overdue {
+  --edge: var(--danger);
+}
+
+.plan-row.tone-today,
+.plan-row.tone-soon {
+  --edge: var(--warning);
+}
+
+.plan-row.tone-overdue .tx-sub,
+.tone-text.tone-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.plan-row.tone-today .tx-sub,
+.plan-row.tone-soon .tx-sub,
+.tone-text.tone-today,
+.tone-text.tone-soon {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.plan-row.tone-paid .tx-sub,
+.tone-text.tone-paid {
+  color: var(--positive);
+}
+
+.plan-row.tone-skipped .tx-emoji,
+.plan-row.tone-skipped .tx-title,
+.plan-row.tone-skipped .tx-amount {
+  opacity: 0.5;
+}
+
+.plan-row.tone-skipped .tx-amount > span {
+  text-decoration: line-through;
+}
+
+/* Вікно дій із разом платежу. */
+.dialog-amount {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dialog-amount.income {
+  color: var(--positive);
+}
+
+.dialog > .button-large {
+  margin-top: 6px;
+}
+
+.dialog-list {
+  display: flex;
+  flex-direction: column;
+  margin: 12px -20px 0;
+}
+
+.dialog-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 0;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--line);
+  color: var(--accent);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dialog-action:active {
+  background: var(--accent-soft);
+}
+
+.dialog-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Прозоре поле дати лежить поверх рядка: дотик відкриває системний календар. */
+.dialog-action.cover input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.dialog-action.cover:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.dialog-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 20px 12px;
+}
+
+/* Перемикач «так / ні» у формі. */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.switch-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.switch-label {
+  font-weight: 500;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--line);
+  transition: background-color 0.15s;
+}
+
+.switch > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on > span {
+  transform: translateX(20px);
+}
+
+.switch-row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Скільки платежів потребують уваги: позначка на вкладці «План». */
+.tabbar button {
+  position: relative;
+}
+
+.tabbar button .tab-badge {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  overflow: visible;
+  border-radius: 9px;
+  /* Один червоний для світлої й темної теми: білі цифри мають лишатися виразними. */
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Вільний залишок на всю ширину, коли перед ним стоять і фонд, і відкладене. */
+.metric-wide {
+  grid-column: 1 / -1;
+}
+
+.callout-icon.ok {
+  color: var(--positive);
+}
+
+/* Рядок про плановий платіж у формі запису. */
+.plan-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+}
+
+/* Ліміти: смуга витраченого й риска «де були б витрати за рівного темпу». */
+.limit-bar {
+  position: relative;
+  overflow: visible;
+}
+
+.limit-bar.over > span {
+  background: var(--danger);
+}
+
+.limit-bar > i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
+.bar-row .row-detail {
+  margin-top: 6px;
+}
+
+.section-button {
+  margin-top: 12px;
+}
+
+/* Прогноз: місяць, де залишок менший за фонд або від'ємний, має кольоровий край. */
+.forecast-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.forecast-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.forecast-head strong {
+  flex: none;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.forecast-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.forecast-parts > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.forecast-parts b {
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.forecast-parts small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.forecast-row.short {
+  box-shadow: inset 4px 0 0 var(--warning);
+}
+
+.row + .forecast-row.short {
+  box-shadow:
+    inset 4px 0 0 var(--warning),
+    inset 0 1px 0 var(--line);
+}
+
+.forecast-row.negative {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.row + .forecast-row.negative {
+  box-shadow:
+    inset 4px 0 0 var(--danger),
+    inset 0 1px 0 var(--line);
+}
+
+.row-strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }

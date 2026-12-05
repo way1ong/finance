@@ -6,25 +6,34 @@ import {
   reorder,
   type RemovalPlan,
 } from '../lib/categories'
+import { setAmountFrom } from '../lib/amounts'
 import { isoOf, type IsoDate } from '../lib/date'
 import { RECORD_SCHEMAS } from '../lib/exchange'
 import { memberRemoval } from '../lib/members'
 import {
   HOUSEHOLD_ID,
+  budgetId,
+  occurrenceId,
   type BalanceCheck,
+  type Budget,
   type Category,
   type Household,
   type Kind,
   type Member,
   type MemberKind,
+  type Occurrence,
+  type PlanItem,
   type Rate,
   type Rhythm,
+  type Schedule,
   type TableName,
   type Transaction,
 } from '../lib/model'
 import { normalizeRate } from '../lib/money'
+import { FIRST_MONTH, budgetMonthOf, normalizeMonthStarts, type MonthKey } from '../lib/month'
 import { toBaseAmount } from '../lib/rates'
-import { createRecord, deleteRecord, updateRecord, type Stamp } from '../lib/record'
+import { createRecord, deleteRecord, undeleteRecord, updateRecord, type Stamp } from '../lib/record'
+import { canSetAside, rhythmOf, shiftWeekend } from '../lib/schedule'
 import { usedIds } from '../lib/transactions'
 
 /**
@@ -53,6 +62,12 @@ export interface TransactionInput {
   rhythm: Rhythm
   memberId: string | null
   note: string
+  /**
+   * Плановий платіж і дата за розкладом, за які це оплата. Задаються разом; `null` знімає зв'язок.
+   * Якщо поля не передано, зв'язок запису лишається таким, як був.
+   */
+  planItemId?: string | null
+  dueDate?: IsoDate | null
 }
 
 /** Для валюти ще немає курсу: суму нема чим перерахувати в базову. */
@@ -89,10 +104,15 @@ export async function saveTransaction(input: TransactionInput, id?: string, opti
       baseAmount = base.baseAmount
     }
 
-    const data = { ...input, note: input.note.trim(), baseAmount }
-    const record = existing
-      ? updateRecord(existing, data, stamp)
-      : createRecord<Transaction>({ ...data, planItemId: null, dueDate: null }, stamp)
+    const { planItemId, dueDate, ...fields } = input
+    const link =
+      planItemId === undefined
+        ? { planItemId: existing?.planItemId ?? null, dueDate: existing?.dueDate ?? null }
+        : planItemId && dueDate
+          ? { planItemId, dueDate }
+          : { planItemId: null, dueDate: null }
+    const data = { ...fields, ...link, note: fields.note.trim(), baseAmount }
+    const record = existing ? updateRecord(existing, data, stamp) : createRecord<Transaction>(data, stamp)
     await db.transactions.put(checked('transactions', record))
     return record.id
   })
@@ -104,6 +124,173 @@ export async function deleteTransaction(id: string): Promise<void> {
     const existing = await db.transactions.get(id)
     if (existing) await db.transactions.put(deleteRecord(existing, stamp))
   })
+}
+
+/* ---------- План: платежі, винятки, ліміти ---------- */
+
+export interface PlanItemInput {
+  name: string
+  kind: Kind
+  categoryId: string
+  memberId: string | null
+  currency: string
+  /**
+   * Сума в мінімальних одиницях валюти платежу. Для наявного платежу `null` лишає суми як є:
+   * так правка назви чи розкладу не стирає зміну суми, уже заплановану на майбутній місяць.
+   */
+  amount: number | null
+  /**
+   * З якого бюджетного місяця діє змінена сума; `null` — для всієї історії.
+   * Для нового платежу значення не має: його сума одна на всі місяці.
+   */
+  amountFrom: MonthKey | null
+  schedule: Schedule
+  endDate: IsoDate | null
+  setAside: boolean
+  remindDays: number
+}
+
+/**
+ * З якого дня платіж у плані: раніші дати за розкладом не очікуються, тож не стають простроченими.
+ * Разовий платіж має одну дату й очікується саме на неї: якщо вона минула, він прострочений.
+ */
+const planStart = (schedule: Schedule, today: IsoDate): IsoDate | null =>
+  schedule.unit !== 'once' && schedule.anchorDate < today ? today : null
+
+const sameDates = (a: Schedule, b: Schedule) => a.unit === b.unit && a.every === b.every && a.anchorDate === b.anchorDate
+
+/**
+ * Створює або змінює плановий платіж. Ритм випливає з розкладу. Нова сума діє з вибраного місяця,
+ * минулі місяці лишаються як були. Якщо змінилися дати розкладу, платіж очікується від сьогодні.
+ */
+export async function savePlanItem(input: PlanItemInput, id?: string): Promise<string> {
+  const stamp = await currentStamp()
+  const today = isoOf(new Date(stamp.now))
+  return db.transaction('rw', db.planItems, async () => {
+    const existing = id ? await db.planItems.get(id) : undefined
+    if (id && !existing) throw new Error(`plan item ${id} not found`)
+    const { amount, amountFrom, ...fields } = input
+    const schedule: Schedule = { ...fields.schedule, every: fields.schedule.unit === 'once' ? 1 : fields.schedule.every }
+    const data = {
+      ...fields,
+      name: fields.name.trim(),
+      schedule,
+      rhythm: rhythmOf(schedule),
+      endDate: schedule.unit === 'once' ? null : fields.endDate,
+      setAside: fields.setAside && canSetAside(fields.kind, schedule),
+    }
+    if (!existing && amount === null) throw new Error('a new plan item needs an amount')
+    const record = existing
+      ? updateRecord(
+          existing,
+          {
+            ...data,
+            // Вид платежу не змінюється: на нього вже можуть посилатися записи.
+            kind: existing.kind,
+            setAside: fields.setAside && canSetAside(existing.kind, schedule),
+            amounts: amount === null ? existing.amounts : setAmountFrom(existing.amounts, amountFrom, amount),
+            startDate: sameDates(existing.schedule, schedule) ? existing.startDate : planStart(schedule, today),
+          },
+          stamp,
+        )
+      : createRecord<PlanItem>(
+          { ...data, amounts: [{ fromMonth: FIRST_MONTH, amount: amount! }], startDate: planStart(schedule, today), active: true },
+          stamp,
+        )
+    await db.planItems.put(checked('planItems', record))
+    return record.id
+  })
+}
+
+/**
+ * Призупиняє платіж або повертає його в план. Після повернення він очікується від сьогодні:
+ * дати, що минули за час паузи, простроченими не стають.
+ */
+export async function setPlanItemActive(id: string, active: boolean): Promise<void> {
+  const stamp = await currentStamp()
+  const today = isoOf(new Date(stamp.now))
+  await db.transaction('rw', db.planItems, async () => {
+    const existing = await db.planItems.get(id)
+    if (!existing || existing.active === active) return
+    const patch = active ? { active, startDate: planStart(existing.schedule, today) } : { active }
+    await db.planItems.put(checked('planItems', updateRecord(existing, patch, stamp)))
+  })
+}
+
+/** Прибирає платіж із плану. Записи, якими його сплачували, лишаються звичайними записами. */
+export async function deletePlanItem(id: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.planItems, async () => {
+    const existing = await db.planItems.get(id)
+    if (existing) await db.planItems.put(deleteRecord(existing, stamp))
+  })
+}
+
+export interface OccurrencePatch {
+  /** Дата, на яку платіж очікується цього разу; `null` — за розкладом. */
+  date?: IsoDate | null
+  skipped?: boolean
+  /** Сума цього разу у валюті платежу; `null` — як у платежі. */
+  amount?: number | null
+}
+
+/**
+ * Змінює один раз планового платежу: інша дата, інша сума або пропуск.
+ * Виняток зберігається, лише доки чимось відрізняється від розкладу; інакше він прибирається.
+ */
+export async function saveOccurrence(planItemId: string, dueDate: IsoDate, patch: OccurrencePatch): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.planItems, db.occurrences, async () => {
+    const item = await db.planItems.get(planItemId)
+    if (!item || item.deleted) throw new Error(`plan item ${planItemId} not found`)
+    const id = occurrenceId(planItemId, dueDate)
+    const existing = await db.occurrences.get(id)
+    const before = existing && !existing.deleted ? existing : null
+    const next = {
+      date: patch.date !== undefined ? patch.date : (before?.date ?? null),
+      skipped: patch.skipped ?? before?.skipped ?? false,
+      amount: patch.amount !== undefined ? patch.amount : (before?.amount ?? null),
+    }
+    // Дата, що збігається з розкладом, — не виняток.
+    if (next.date === shiftWeekend(dueDate, item.schedule.weekendShift)) next.date = null
+    const plain = next.date === null && !next.skipped && next.amount === null
+    if (plain) {
+      if (before) await db.occurrences.put(deleteRecord(before, stamp))
+      return
+    }
+    const record = existing
+      ? updateRecord(undeleteRecord(existing, stamp), next, stamp)
+      : createRecord<Occurrence>({ planItemId, dueDate, ...next }, stamp, id)
+    await db.occurrences.put(checked('occurrences', record))
+  })
+}
+
+/**
+ * Встановлює ліміт типу з бюджетного місяця `fromMonth`; сума 0 знімає ліміт із цього місяця.
+ * Минулі місяці лишаються з тим лімітом, що був. Ліміт без жодної суми прибирається.
+ */
+export async function saveBudget(categoryId: string, amount: number, fromMonth: MonthKey): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.budgets, async () => {
+    const id = budgetId(categoryId)
+    const existing = await db.budgets.get(id)
+    const before = existing && !existing.deleted ? existing : null
+    const amounts = setAmountFrom(before?.amounts ?? [], fromMonth, amount)
+    if (!amounts.some((rule) => rule.amount > 0)) {
+      if (before) await db.budgets.put(deleteRecord(before, stamp))
+      return
+    }
+    const record = existing
+      ? updateRecord(undeleteRecord(existing, stamp), { amounts }, stamp)
+      : createRecord<Budget>({ categoryId, amounts }, stamp, id)
+    await db.budgets.put(checked('budgets', record))
+  })
+}
+
+/** Поточний бюджетний місяць за годинником телефона й спільними налаштуваннями. */
+export async function currentBudgetMonth(): Promise<MonthKey> {
+  const household = await db.household.get(HOUSEHOLD_ID)
+  return budgetMonthOf(isoOf(new Date()), normalizeMonthStarts(household?.monthStarts))
 }
 
 /* ---------- Звірка залишку ---------- */
@@ -179,9 +366,9 @@ export async function saveMember(input: MemberInput, id?: string): Promise<strin
   })
 }
 
-/** Чи є записи, що посилаються на персонажа: як на власника або як на автора. */
+/** Чи є записи або планові платежі, що посилаються на персонажа: як на власника або як на автора. */
 async function isMemberUsed(id: string): Promise<boolean> {
-  const all = await db.transactions.toArray()
+  const all = [...(await db.transactions.toArray()), ...(await db.planItems.toArray())]
   return (
     usedIds(all).members.has(id) || all.some((t) => !t.deleted && (t.createdBy === id || t.updatedBy === id))
   )
@@ -193,7 +380,7 @@ async function isMemberUsed(id: string): Promise<boolean> {
  */
 export async function removeMember(id: string): Promise<'archive' | 'remove'> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.members, db.transactions, db.categories, async () => {
+  return db.transaction('rw', db.members, db.transactions, db.planItems, db.categories, async () => {
     const member = await db.members.get(id)
     if (!member) throw new Error(`member ${id} not found`)
     const action = memberRemoval(await isMemberUsed(id))
@@ -264,12 +451,15 @@ export async function saveCategory(input: CategoryInput, id?: string): Promise<s
   })
 }
 
-/** Прибирає тип: без записів — позначка `deleted`, із записами — архів (разом із підтипами за тим самим правилом). */
+/**
+ * Прибирає тип: без записів і планових платежів — позначка `deleted`, з ними — архів
+ * (разом із підтипами за тим самим правилом).
+ */
 export async function removeCategory(id: string): Promise<RemovalPlan> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.categories, db.transactions, async () => {
+  return db.transaction('rw', db.categories, db.transactions, db.planItems, async () => {
     const all = await db.categories.toArray()
-    const used = usedIds(await db.transactions.toArray()).categories
+    const used = usedIds([...(await db.transactions.toArray()), ...(await db.planItems.toArray())]).categories
     const plan = planRemoval(all, used, id)
     const byId = new Map(all.map((c) => [c.id, c]))
     const changed: Category[] = []

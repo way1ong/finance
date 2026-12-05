@@ -19,13 +19,23 @@ export function monthName(month: number, locale: string): string {
   return capitalize(fmt(locale, { month: 'long' }).format(new Date(2026, month - 1, 1, 12)))
 }
 
-/** Заголовок місяця: «Грудень 2026», «December 2026», «2026. december». */
-export function monthTitle(key: MonthKey, locale: string): string {
+/** Назва місяця посеред речення, як її пише мова: «грудень», «December», «december». */
+export function monthWord(month: number, locale: string): string {
+  return fmt(locale, { month: 'long' }).format(new Date(2026, month - 1, 1, 12))
+}
+
+/** Місяць із роком посеред речення: «грудень 2026», «December 2026», «2026. december». */
+export function monthPhrase(key: MonthKey, locale: string): string {
   const { year, month } = parseMonthKey(key)
   const parts = fmt(locale, { month: 'long', year: 'numeric' }).formatToParts(new Date(year, month - 1, 1, 12))
   // Без кінцевого «р.» української локалі.
   while (parts.length && parts[parts.length - 1]!.type === 'literal') parts.pop()
-  return capitalize(parts.map((p) => p.value).join(''))
+  return parts.map((p) => p.value).join('')
+}
+
+/** Заголовок місяця: «Грудень 2026», «December 2026», «2026. december». */
+export function monthTitle(key: MonthKey, locale: string): string {
+  return capitalize(monthPhrase(key, locale))
 }
 
 /** Коротка дата: «5 груд.», з роком, якщо він не поточний. */
@@ -37,6 +47,23 @@ export function shortDate(date: IsoDate, locale: string, today?: IsoDate): strin
 /** Повна дата: «5 грудня 2026 р.». */
 export function longDate(date: IsoDate, locale: string): string {
   return fmt(locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(toLocalDate(date))
+}
+
+/** День і місяць без року: «14 березня», «March 14», «március 14.». */
+export function dayMonth(date: IsoDate, locale: string): string {
+  return fmt(locale, { day: 'numeric', month: 'long' }).format(toLocalDate(date))
+}
+
+/** Назва дня тижня: «п’ятниця», «Friday», «péntek». */
+export function weekdayName(date: IsoDate, locale: string): string {
+  return fmt(locale, { weekday: 'long' }).format(toLocalDate(date))
+}
+
+/** Коротка назва місяця для тісних місць: «Груд.», а з роком, якщо він не збігається з `baseYear`, — «Січ. 2027». */
+export function shortMonth(key: MonthKey, locale: string, baseYear?: number): string {
+  const { year, month } = parseMonthKey(key)
+  const name = capitalize(fmt(locale, { month: 'short' }).format(new Date(year, month - 1, 1, 12)))
+  return baseYear !== undefined && year !== baseYear ? `${name} ${year}` : name
 }
 
 /**

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { DataGate } from './app/data'
 import { useI18n } from './app/i18n'
 import type { InstallInfo } from './app/install'
+import { PlanProvider } from './app/plan'
 import { useRoute, type Route } from './app/router'
 import { ViewMonthProvider } from './app/viewMonth'
 import { TabBar } from './components/TabBar'
@@ -19,6 +20,7 @@ import { More } from './screens/More'
 import { Onboarding } from './screens/Onboarding'
 import { Overview } from './screens/Overview'
 import { Placeholder } from './screens/Placeholder'
+import { planScreen } from './screens/Plan'
 import { RecordForm } from './screens/RecordForm'
 import { Records } from './screens/Records'
 import { TypeFormScreen, TypesScreen } from './screens/Types'
@@ -29,7 +31,9 @@ export function App({ install }: { install: InstallInfo }) {
   return (
     <DataGate setup={(state) => <Onboarding state={state} />}>
       <ViewMonthProvider>
-        <Shell />
+        <PlanProvider>
+          <Shell />
+        </PlanProvider>
       </ViewMonthProvider>
     </DataGate>
   )
@@ -81,7 +85,7 @@ function Shell() {
       }
       break
     case 'plan':
-      screen = <Placeholder title="tab.plan" text="plan.soon" stage={3} />
+      screen = planScreen(route)
       break
     case 'analysis':
       screen = <Placeholder title="tab.analysis" text="analysis.soon" stage={4} />

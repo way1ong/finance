@@ -81,6 +81,9 @@ describe('formatMoney', () => {
     expect(nbsp(formatMoney(5000, 'HUF', 'uk-UA', 'always'))).toBe('+5 000 Ft')
     expect(nbsp(formatMoney(-5000, 'HUF', 'uk-UA', 'never'))).toBe('5 000 Ft')
     expect(nbsp(formatMoney(0, 'HUF', 'uk-UA', 'always'))).toBe('0 Ft')
+    // Протилежне до нуля — теж нуль, без мінуса: «платежі −0 Ft» у прогнозі не буває.
+    expect(nbsp(formatMoney(-0, 'HUF', 'uk-UA'))).toBe('0 Ft')
+    expect(nbsp(formatMoney(-0, 'EUR', 'uk-UA'))).toBe('0,00 €')
   })
 
   it('знає кількість знаків валют', () => {

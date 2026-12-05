@@ -22,11 +22,16 @@ import {
 import {
   HOUSEHOLD_ID,
   TABLE_NAMES,
+  budgetId,
   emptyTables,
+  occurrenceId,
   type BalanceCheck,
+  type Budget,
   type Category,
   type Household,
   type Member,
+  type Occurrence,
+  type PlanItem,
   type Tables,
   type Transaction,
 } from './model'
@@ -110,6 +115,40 @@ const check = (id: string, rev: string, baseRev: string | null, over: Partial<Ba
   amount: 500_000,
   note: '',
   ...over,
+})
+
+const planItem = (id: string, rev: string, baseRev: string | null, over: Partial<PlanItem> = {}): PlanItem => ({
+  ...sync(id, rev, baseRev),
+  name: id,
+  kind: 'expense',
+  categoryId: 'preset.expense.housing',
+  rhythm: 'fixed',
+  memberId: null,
+  currency: 'HUF',
+  amounts: [{ fromMonth: FIRST_MONTH, amount: 290_000 }],
+  schedule: { unit: 'month', every: 1, anchorDate: '2026-01-01', weekendShift: 'none' },
+  startDate: null,
+  endDate: null,
+  setAside: false,
+  remindDays: 3,
+  active: true,
+  ...over,
+})
+
+const occurrence = (planItemId: string, dueDate: string, rev: string, baseRev: string | null, over: Partial<Occurrence> = {}): Occurrence => ({
+  ...sync(occurrenceId(planItemId, dueDate), rev, baseRev),
+  planItemId,
+  dueDate,
+  date: null,
+  skipped: true,
+  amount: null,
+  ...over,
+})
+
+const budget = (categoryId: string, rev: string, baseRev: string | null, amount = 200_000): Budget => ({
+  ...sync(budgetId(categoryId), rev, baseRev),
+  categoryId,
+  amounts: [{ fromMonth: '2026-10', amount }],
 })
 
 const tables = (over: Partial<Tables> = {}): Tables => ({ ...emptyTables(), ...over })
@@ -276,12 +315,15 @@ describe('групи на екрані імпорту', () => {
     expect(result.changed).toBe(false)
   })
 
-  it('порядок показу: налаштування й довідники, далі записи — найновіші зверху', () => {
+  it('порядок показу: налаштування й довідники, далі план і записи — найновіші зверху', () => {
     const incoming = tables({
       household: [household('h2', 'h1', { openingBalance: 5 })],
       members: [member('eve', 'm1', null)],
       categories: [category('c1', 'c1', null)],
       balanceChecks: [check('k1', 'k1', null)],
+      planItems: [planItem('rent', 'p1', null)],
+      budgets: [budget('c1', 'b1', null)],
+      occurrences: [occurrence('rent', '2026-11-01', 'o1', null), occurrence('rent', '2027-01-01', 'o2', null, { date: '2027-01-05' })],
       transactions: [tx('old', 'o1', null, { date: '2026-11-20' }), tx('new', 'n1', null, { date: '2026-12-04' })],
     })
     const plan = planMerge(tables({ household: [household('h1', 'h1')] }), incoming)
@@ -290,6 +332,10 @@ describe('групи на екрані імпорту', () => {
       'members/eve',
       'categories/c1',
       'balanceChecks/k1',
+      'planItems/rent',
+      'budgets/budget:c1',
+      'occurrences/occ:rent:2027-01-01',
+      'occurrences/occ:rent:2026-11-01',
       'transactions/new',
       'transactions/old',
     ])
@@ -572,6 +618,89 @@ describe('цілісність після злиття', () => {
     expect(state(result.tables.categories)).toEqual({ parent: 'archived', child: 'archived' })
     expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
     expect(result.revived).toBe(3)
+  })
+
+  it('оплата й виняток тягнуть за собою плановий платіж, а він — свій тип і персонажа', () => {
+    const incoming = tables({
+      members: [member('eve', 'm1', null), member('unused', 'm2', null)],
+      categories: [category('home', 'c1', null), category('other', 'c2', null)],
+      planItems: [planItem('rent', 'p1', null, { categoryId: 'home', memberId: 'eve' }), planItem('gym', 'p2', null, { categoryId: 'other' })],
+      occurrences: [occurrence('rent', '2027-01-01', 'o1', null)],
+      transactions: [tx('paid', 't1', null, { categoryId: 'home', planItemId: 'rent', dueDate: '2026-12-01' })],
+    })
+    const plan = planMerge(tables(), incoming)
+    const key = (id: string) => plan.items.find((item) => item.incoming.id === id)!.key
+
+    // Прийнято лише оплату: разом із нею приходять платіж, тип і персонаж.
+    const paidOnly = resolveChoices(plan, pick(plan, (item) => (item.incoming.id === 'paid' ? 'accept' : 'skip')))
+    expect(paidOnly.get(key('rent'))).toBe('accept')
+    expect(paidOnly.get(key('home'))).toBe('accept')
+    expect(paidOnly.get(key('eve'))).toBe('accept')
+    expect(paidOnly.get(key('gym'))).toBe('skip')
+    expect(paidOnly.get(key('other'))).toBe('skip')
+    expect(paidOnly.get(key(occurrenceId('rent', '2027-01-01')))).toBe('skip')
+
+    // Прийнято лише виняток: без платежу він нічого не означав би.
+    const exceptionOnly = resolveChoices(plan, pick(plan, (item) => (item.table === 'occurrences' ? 'accept' : 'skip')))
+    expect(exceptionOnly.get(key('rent'))).toBe('accept')
+    expect(exceptionOnly.get(key('home'))).toBe('accept')
+    expect(exceptionOnly.get(key('paid'))).toBe('skip')
+  })
+
+  it('ліміт тягне за собою свій тип', () => {
+    const incoming = tables({ categories: [category('food', 'c1', null)], budgets: [budget('food', 'b1', null)] })
+    const plan = planMerge(tables(), incoming)
+    const decided = resolveChoices(plan, pick(plan, (item) => (item.table === 'budgets' ? 'accept' : 'skip')))
+    expect([...decided.values()]).toEqual(['accept', 'accept'])
+  })
+
+  it('тип і персонаж чинного планового платежу повертаються в архів; призупинений платіж теж їх тримає', () => {
+    const local = tables({
+      members: [member('eve', 'm0', 'm0'), member('guest', 'g0', 'g0')],
+      categories: [category('home', 'c0', 'c0'), category('gone', 'x0', 'x0')],
+      planItems: [
+        planItem('rent', 'p1', null, { categoryId: 'home', memberId: 'eve', active: false }),
+        planItem('old', 'p2', null, { categoryId: 'gone', memberId: 'guest', deleted: true }),
+      ],
+    })
+    const theirs = tables({
+      members: [member('eve', 'm1', 'm0', { deleted: true }), member('guest', 'g1', 'g0', { deleted: true })],
+      categories: [category('home', 'c1', 'c0', { deleted: true }), category('gone', 'x1', 'x0', { deleted: true })],
+    })
+    const result = applyMerge(local, theirs, acceptAll(planMerge(local, theirs)), stamp())
+    const state = (rows: readonly { id: string; deleted: boolean; archived: boolean }[]) =>
+      Object.fromEntries(rows.map((r) => [r.id, r.deleted ? 'deleted' : r.archived ? 'archived' : 'alive']))
+    expect(state(result.tables.categories)).toEqual({ home: 'archived', gone: 'deleted' })
+    expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
+    expect(result.revived).toBe(2)
+  })
+
+  it('той самий раз змінено на обох телефонах: один запис зі сталим id, а не два винятки', () => {
+    const local = tables({ planItems: [planItem('rent', 'p0', 'p0')], occurrences: [occurrence('rent', '2027-01-01', 'a1', null)] })
+    const same = tables({ planItems: [planItem('rent', 'p0', 'p0')], occurrences: [occurrence('rent', '2027-01-01', 'b1', null)] })
+    // Однаковий пропуск на обох телефонах питань не викликає.
+    expect(planMerge(local, same).items).toEqual([])
+    expect(applyMerge(local, same, {}, stamp()).tables.occurrences).toHaveLength(1)
+
+    const other = tables({
+      planItems: [planItem('rent', 'p0', 'p0')],
+      occurrences: [occurrence('rent', '2027-01-01', 'b1', null, { skipped: false, date: '2027-01-05' })],
+    })
+    const plan = planMerge(local, other)
+    expect(only(plan)).toMatchObject({ table: 'occurrences', group: 'conflict', diff: ['date', 'skipped'] })
+    const result = applyMerge(local, other, { [only(plan).key]: 'accept' }, stamp())
+    expect(result.tables.occurrences).toEqual([{ ...other.occurrences[0]!, baseRev: 'b1' }])
+  })
+
+  it('ліміт одного типу, заданий на обох телефонах, — один запис і один конфлікт', () => {
+    const local = tables({ categories: [category('food', 'c0', 'c0')], budgets: [budget('food', 'a1', null, 200_000)] })
+    const theirs = tables({ categories: [category('food', 'c0', 'c0')], budgets: [budget('food', 'b1', null, 250_000)] })
+    const plan = planMerge(local, theirs)
+    expect(only(plan)).toMatchObject({ table: 'budgets', group: 'conflict', diff: ['amounts'] })
+    const kept = applyMerge(local, theirs, { [only(plan).key]: 'keep' }, stamp())
+    expect(kept.tables.budgets).toHaveLength(1)
+    expect(kept.tables.budgets[0]!.amounts[0]!.amount).toBe(200_000)
+    expect(kept.tables.budgets[0]!.baseRev).toBe('b1')
   })
 
   it('інша базова валюта: злити не можна', () => {

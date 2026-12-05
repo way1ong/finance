@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { balanceOn, unrecorded } from './balance'
+import { budgetLines } from './budgets'
 import { buildExport, parseExport, serializeExport } from './exchange'
 import { generateFakeData } from './fakeData'
-import { RHYTHMS } from './model'
-import { addMonths, budgetMonthOf } from './month'
+import { forecast } from './forecast'
+import { RHYTHMS, budgetId, occurrenceId } from './model'
+import { addMonths, budgetMonthOf, budgetMonthRange } from './month'
+import { buildPlanIndex, monthOccurrences, needsAttention, nextIncome, type PlanContext } from './plan'
 import { toBaseAmount } from './rates'
-import { reserveFor } from './reserve'
+import { reserveFor, reserveState } from './reserve'
+import { isScheduled, rhythmOf } from './schedule'
+import { setAsideLines, setAsideTotal } from './setAside'
 import { totals } from './transactions'
 
 const today = '2026-12-05'
@@ -130,5 +135,127 @@ describe('генератор вигаданих даних', () => {
   it('день початку бюджетного місяця можна задати', () => {
     const tenth = generateFakeData({ today, monthStartDay: 10 })
     expect(tenth.tables.household[0]!.monthStarts).toEqual([{ fromMonth: '1970-01', day: 10 }])
+  })
+})
+
+describe('вигаданий план', () => {
+  const { planItems, occurrences, budgets, transactions, categories, members, household, rates, balanceChecks } = data.tables
+  const home = household[0]!
+  const ctx: PlanContext = { monthStarts: home.monthStarts, rates, baseCurrency: home.baseCurrency }
+  const index = buildPlanIndex(planItems, occurrences, transactions)
+  const item = (name: string) => planItems.find((p) => p.name === name)!
+
+  it('має надходження й платежі всіх ритмів, кредит з останньою датою й платежі з відкладанням', () => {
+    expect(planItems.filter((p) => p.kind === 'income')).toHaveLength(2)
+    expect(new Set(planItems.map((p) => p.rhythm))).toEqual(new Set(['fixed', 'periodic', 'oneoff']))
+    expect(planItems.some((p) => p.endDate !== null)).toBe(true)
+    expect(planItems.filter((p) => p.setAside).length).toBeGreaterThanOrEqual(2)
+    const categoryIds = new Set(categories.map((c) => c.id))
+    const memberIds = new Set(members.map((m) => m.id))
+    for (const p of planItems) {
+      expect(categoryIds.has(p.categoryId), p.name).toBe(true)
+      if (p.memberId) expect(memberIds.has(p.memberId), p.name).toBe(true)
+      expect(p.rhythm, p.name).toBe(rhythmOf(p.schedule))
+      expect(p.amounts.length, p.name).toBeGreaterThan(0)
+    }
+  })
+
+  it('оплати позначені наявним платежем і датою з його розкладу', () => {
+    const linked = transactions.filter((t) => t.planItemId)
+    expect(linked.length).toBeGreaterThan(80)
+    const seen = new Set<string>()
+    for (const t of linked) {
+      const plan = index.itemById.get(t.planItemId!)
+      expect(plan, t.id).toBeDefined()
+      expect(t.dueDate && isScheduled({ ...plan!, startDate: null }, t.dueDate), `${plan!.name} ${t.dueDate}`).toBe(true)
+      expect(t.kind).toBe(plan!.kind)
+      // Один раз сплачено один раз.
+      expect(seen.has(`${t.planItemId}|${t.dueDate}`)).toBe(false)
+      seen.add(`${t.planItemId}|${t.dueDate}`)
+    }
+  })
+
+  it('винятки й ліміти мають сталі id й посилаються на наявні записи', () => {
+    expect(occurrences.length).toBeGreaterThanOrEqual(3)
+    for (const o of occurrences) {
+      expect(o.id).toBe(occurrenceId(o.planItemId, o.dueDate))
+      expect(isScheduled(index.itemById.get(o.planItemId)!, o.dueDate), o.id).toBe(true)
+    }
+    expect(budgets.length).toBeGreaterThanOrEqual(4)
+    for (const b of budgets) {
+      expect(b.id).toBe(budgetId(b.categoryId))
+      expect(categories.some((c) => c.id === b.categoryId && c.kind === 'expense')).toBe(true)
+    }
+  })
+
+  it('на сьогодні є прострочений і близькі платежі, а зарплата попереду', () => {
+    const attention = needsAttention(index, ctx, today)
+    const overdue = attention.filter((a) => a.kind === 'overdue')
+    expect(overdue.map((a) => a.occurrence.item.name)).toEqual(['Netflix'])
+    expect(overdue[0]).toMatchObject({ days: 2 })
+    expect(attention.some((a) => a.kind === 'soon')).toBe(true)
+    const income = nextIncome(index, ctx, today)
+    expect(income?.item.name).toBe('Зарплата Адама')
+    expect(income?.date).toBe('2026-12-10')
+  })
+
+  it('у поточному місяці видно всі статуси: сплачено, прострочено, очікується, перенесено, інша сума', () => {
+    const month = monthOccurrences(index, ctx, '2026-12', today)
+    const status = (name: string) => month.find((o) => o.item.name === name)!
+    expect(status('Оренда квартири')).toMatchObject({ status: 'paid', date: '2026-12-01' })
+    expect(status('Зарплата Єви')).toMatchObject({ status: 'paid' })
+    expect(status('Netflix')).toMatchObject({ status: 'overdue', date: '2026-12-03' })
+    expect(status('Кредит за авто')).toMatchObject({ status: 'expected', date: '2026-12-08' })
+    expect(status('Комунальні')).toMatchObject({ status: 'expected', date: '2026-12-18', moved: true })
+    expect(status('Інтернет і телефони')).toMatchObject({ amount: 16_990, customAmount: true })
+    expect(status('Подарунки до свят')).toMatchObject({ status: 'expected', date: '2026-12-21' })
+    const january = monthOccurrences(index, ctx, '2027-01', today)
+    expect(january.find((o) => o.item.name === 'Spotify')).toMatchObject({ status: 'skipped' })
+  })
+
+  it('зміна суми зарплати не чіпає минулі місяці', () => {
+    const salary = item('Зарплата Адама')
+    expect(salary.amounts).toHaveLength(2)
+    const paid = (month: string) => monthOccurrences(index, ctx, month, today).find((o) => o.item.id === salary.id)!
+    expect(paid('2026-03').amount).toBe(620_000)
+    expect(paid('2026-11').amount).toBe(655_000)
+  })
+
+  it('відкладене на платежі рахується частками й зменшує вільний залишок', () => {
+    const lines = setAsideLines(index, ctx, today)
+    const insurance = lines.find((line) => line.item.name === 'КАСКО на рік')!
+    // 118 000 раз на 12 місяців, до сплати 3 місяці: 118 000 × 9 ÷ 12.
+    expect(insurance).toMatchObject({ period: 12, amount: 88_500, share: 9_833 })
+    const total = setAsideTotal(lines)
+    expect(total).toBeGreaterThan(insurance.amount)
+    const balance = balanceOn(home, transactions, balanceChecks, today)
+    const state = reserveState(balance, reserveFor('2026-12', home.reserveFund), total)
+    expect(state.free).toBe(balance - 500_000 - total)
+  })
+
+  it('ліміти мають факт поточного місяця, а прогноз рахується на 12 місяців із середніх', () => {
+    const range = budgetMonthRange('2026-12', home.monthStarts)
+    const lines = budgetLines(budgets, categories, transactions, '2026-12', range)
+    expect(lines.length).toBe(budgets.length)
+    expect(lines.find((line) => line.categoryId === 'preset.expense.food')).toMatchObject({ limit: 215_000 })
+    expect(lines.some((line) => line.spent > 0)).toBe(true)
+
+    const result = forecast({
+      household: home,
+      monthStarts: home.monthStarts,
+      reserveFund: home.reserveFund,
+      transactions,
+      checks: balanceChecks,
+      categories,
+      budgets,
+      index,
+      ctx,
+      today,
+    })
+    expect(result.months).toHaveLength(12)
+    expect(result.basis).toBe('average')
+    expect(result.basisMonths).toEqual(['2026-09', '2026-10', '2026-11'])
+    expect(result.months[0]).toMatchObject({ month: '2026-12', isCurrent: true, startBalance: result.balance })
+    for (const row of result.months) expect(Number.isInteger(row.endBalance)).toBe(true)
   })
 })

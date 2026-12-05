@@ -1,7 +1,10 @@
 import {
   TABLE_NAMES,
+  type Budget,
   type Category,
   type Member,
+  type Occurrence,
+  type PlanItem,
   type SyncFields,
   type TableName,
   type Tables,
@@ -142,12 +145,19 @@ const TABLE_ORDER: Record<TableName, number> = {
   categories: 2,
   rates: 3,
   balanceChecks: 4,
-  transactions: 5,
+  planItems: 5,
+  budgets: 6,
+  occurrences: 7,
+  transactions: 8,
 }
 
-/** День запису для порядку показу: записи й звірки — за датою, курси — за датою початку. */
+/**
+ * День запису для порядку показу: записи й звірки — за датою, винятки плану — за датою разу,
+ * курси — за датою початку.
+ */
 function dayOf(record: AnyRecord): string {
-  if ('date' in record) return record.date
+  if ('date' in record && record.date) return record.date
+  if ('dueDate' in record && record.dueDate) return record.dueDate
   if ('fromDate' in record) return record.fromDate
   return ''
 }
@@ -291,18 +301,27 @@ export function acceptAll(plan: MergePlan, choices: MergeChoices = {}): Record<s
   return next
 }
 
-/** Записи, без яких запис показувався б із «Невідомо»: тип, персонаж, батьківський тип, автор. */
+/**
+ * Записи, без яких запис показувався б із «Невідомо» або нічого не означав би:
+ * тип, персонаж, батьківський тип, автор, а для оплати й винятку — сам плановий платіж.
+ */
 function referencesOf(table: TableName, record: AnyRecord): string[] {
   const member = (id: string | null | undefined) => (id ? [`members:${id}`] : [])
   const authors = [...member(record.createdBy), ...member(record.updatedBy)]
   if (table === 'transactions') {
     const t = record as Transaction
-    return [`categories:${t.categoryId}`, ...member(t.memberId), ...authors]
+    return [`categories:${t.categoryId}`, ...(t.planItemId ? [`planItems:${t.planItemId}`] : []), ...member(t.memberId), ...authors]
   }
   if (table === 'categories') {
     const c = record as Category
     return [...(c.parentId ? [`categories:${c.parentId}`] : []), ...member(c.defaultMemberId)]
   }
+  if (table === 'planItems') {
+    const p = record as PlanItem
+    return [`categories:${p.categoryId}`, ...member(p.memberId), ...authors]
+  }
+  if (table === 'occurrences') return [`planItems:${(record as Occurrence).planItemId}`, ...authors]
+  if (table === 'budgets') return [`categories:${(record as Budget).categoryId}`, ...authors]
   if (table === 'balanceChecks') return authors
   return []
 }
@@ -356,14 +375,9 @@ export interface MergeResult {
 type Working = Record<TableName, Map<string, AnyRecord>>
 
 function emptyWorking(): Working {
-  return {
-    members: new Map(),
-    categories: new Map(),
-    transactions: new Map(),
-    rates: new Map(),
-    balanceChecks: new Map(),
-    household: new Map(),
-  }
+  const out = {} as Working
+  for (const name of TABLE_NAMES) out[name] = new Map()
+  return out
 }
 
 const toTables = (working: Working): Tables => {
@@ -426,7 +440,8 @@ export function applyMerge(local: Tables, incoming: Tables, choices: MergeChoice
 function reviveUsed(state: Working, put: (table: TableName, record: AnyRecord) => void, stamp: Stamp): number {
   const usedCategories = new Set<string>()
   const usedMembers = new Set<string>()
-  for (const t of [...state.transactions.values()] as Transaction[]) {
+  // Чинний запис і чинний плановий платіж однаково тримають свій тип і персонажа.
+  for (const t of [...state.transactions.values(), ...state.planItems.values()] as (Transaction | PlanItem)[]) {
     if (t.deleted) continue
     usedCategories.add(t.categoryId)
     for (const id of [t.memberId, t.createdBy, t.updatedBy]) if (id) usedMembers.add(id)

@@ -5,11 +5,18 @@ import {
   KINDS,
   MEMBER_KINDS,
   RHYTHMS,
+  SCHEDULE_UNITS,
   TABLE_NAMES,
+  WEEKEND_SHIFTS,
+  budgetId,
+  occurrenceId,
   type BalanceCheck,
+  type Budget,
   type Category,
   type Household,
   type Member,
+  type Occurrence,
+  type PlanItem,
   type Rate,
   type TableName,
   type Tables,
@@ -17,6 +24,7 @@ import {
 } from './model'
 import { isValidRate } from './money'
 import { MONTH_START_MAX, MONTH_START_MIN, isMonthKey } from './month'
+import { EVERY_MAX, EVERY_MIN, REMIND_DAYS_MAX } from './schedule'
 
 // Без `new Function`: Content-Security-Policy застосунку забороняє виконання рядків.
 z.config({ jitless: true })
@@ -29,9 +37,10 @@ export const EXPORT_FORMAT = 'finance.way1ong.eu'
 /**
  * Версії формату:
  * 1 (етап 1) — `members`, `categories`, `transactions`, `rates`, `household`;
- * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`.
+ * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`;
+ * 3 (етап 3) — таблиці `planItems`, `occurrences`, `budgets`.
  */
-export const FORMAT_VERSION = 2
+export const FORMAT_VERSION = 3
 
 /** Обмеження довжини тексту: ті самі діють у формах. */
 export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
@@ -101,6 +110,53 @@ const rate: z.ZodType<Rate> = z.object({
 
 const monthKey = z.string().refine(isMonthKey, 'must be a month YYYY-MM')
 
+/** Сума, що діє з місяця: так зберігаються суми планових платежів і ліміти. */
+const amountRules = z.array(z.object({ fromMonth: monthKey, amount: z.int().nonnegative() })).max(600)
+
+const planItem: z.ZodType<PlanItem> = z.object({
+  ...sync,
+  name: text(LIMITS.name).min(1),
+  kind,
+  categoryId: id,
+  rhythm,
+  memberId: id.nullable(),
+  currency,
+  amounts: amountRules.min(1),
+  schedule: z.object({
+    unit: z.enum(SCHEDULE_UNITS),
+    every: z.int().min(EVERY_MIN).max(EVERY_MAX),
+    anchorDate: isoDate,
+    weekendShift: z.enum(WEEKEND_SHIFTS),
+  }),
+  startDate: isoDate.nullable(),
+  endDate: isoDate.nullable(),
+  setAside: z.boolean(),
+  remindDays: z.int().min(0).max(REMIND_DAYS_MAX),
+  active: z.boolean(),
+})
+
+// Сталий `id` — це й є захист від двох винятків для одного разу та двох лімітів для одного типу.
+const occurrence: z.ZodType<Occurrence> = z
+  .object({
+    ...sync,
+    id: z.string().min(1).max(220),
+    planItemId: id,
+    dueDate: isoDate,
+    date: isoDate.nullable(),
+    skipped: z.boolean(),
+    amount: z.int().nonnegative().nullable(),
+  })
+  .refine((row) => row.id === occurrenceId(row.planItemId, row.dueDate), 'id must be occ:<planItemId>:<dueDate>')
+
+const budget: z.ZodType<Budget> = z
+  .object({
+    ...sync,
+    id: z.string().min(1).max(220),
+    categoryId: id,
+    amounts: amountRules,
+  })
+  .refine((row) => row.id === budgetId(row.categoryId), 'id must be budget:<categoryId>')
+
 const balanceCheck: z.ZodType<BalanceCheck> = z.object({
   ...sync,
   date: isoDate,
@@ -126,6 +182,9 @@ const tables: z.ZodType<Tables> = z.object({
   members: uniqueIds(member),
   categories: uniqueIds(category),
   transactions: uniqueIds(transaction),
+  planItems: uniqueIds(planItem),
+  occurrences: uniqueIds(occurrence),
+  budgets: uniqueIds(budget),
   rates: uniqueIds(rate),
   balanceChecks: uniqueIds(balanceCheck),
   household: z.array(household).max(1),
@@ -136,6 +195,9 @@ export const RECORD_SCHEMAS = {
   members: member,
   categories: category,
   transactions: transaction,
+  planItems: planItem,
+  occurrences: occurrence,
+  budgets: budget,
   rates: rate,
   balanceChecks: balanceCheck,
   household,
@@ -237,6 +299,16 @@ export function upgradeTablesToV2(tables: Record<string, unknown>): Record<strin
   return { ...tables, household, balanceChecks: tables.balanceChecks ?? [] }
 }
 
+/** Таблиці формату 2 у форматі 3: плану й лімітів іще не було. Наявні записи не змінюються. */
+export function upgradeTablesToV3(tables: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...tables,
+    planItems: tables.planItems ?? [],
+    occurrences: tables.occurrences ?? [],
+    budgets: tables.budgets ?? [],
+  }
+}
+
 /**
  * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
  * `if (version < N) { … }`.
@@ -245,6 +317,7 @@ function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   const version = typeof raw.formatVersion === 'number' ? raw.formatVersion : 1
   let tables = raw.tables
   if (version < 2 && isObject(tables)) tables = upgradeTablesToV2(tables)
+  if (version < 3 && isObject(tables)) tables = upgradeTablesToV3(tables)
   return { ...raw, tables }
 }
 

@@ -1,16 +1,30 @@
 import { Fragment, useMemo, type ReactNode } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
+import { usePlan } from '../app/plan'
+import { scheduleText } from '../app/planText'
 import { useFormat } from '../app/queries'
 import { useToday } from '../app/today'
 import { SHARED_EMOJI } from '../components/Avatar'
 import { Icon } from '../components/Icon'
 import type { MessageKey } from '../i18n/dictionaries'
+import { latestAmount, normalizeAmounts } from '../lib/amounts'
 import { UNRECORDED_EMOJI } from '../lib/balance'
 import { indexById } from '../lib/categories'
 import { formatRate, longDate, monthTitle, shortDate, shortDateTime } from '../lib/format'
 import { GROUP_CHOICES, type AnyRecord, type MergeChoice, type MergeGroup, type MergeItem } from '../lib/merge'
-import type { BalanceCheck, Category, Member, Rate, TableName, Tables, Transaction } from '../lib/model'
+import type {
+  BalanceCheck,
+  Budget,
+  Category,
+  Member,
+  Occurrence,
+  PlanItem,
+  Rate,
+  TableName,
+  Tables,
+  Transaction,
+} from '../lib/model'
 import { FIRST_MONTH } from '../lib/month'
 
 /**
@@ -25,6 +39,7 @@ export type SideName = 'mine' | 'file'
 interface Side {
   category: (id: string | null) => Category | undefined
   member: (id: string | null) => Member | undefined
+  planItem: (id: string | null) => PlanItem | undefined
 }
 
 /** Запис одним рядком: значок, назва, підпис і сума. */
@@ -68,23 +83,27 @@ const EMPTY = '—'
 
 /** Тексти для записів файлу й телефона мовою інтерфейсу. */
 export function useRecordText(file: Tables): RecordText {
-  const { t, locale, categoryName } = useI18n()
+  const { t, tn, locale, categoryName } = useI18n()
   const { categoryById, memberById, household } = useData()
   const fmt = useFormat()
   const today = useToday()
+  const planItemById = usePlan()?.index.itemById
   const base = household.baseCurrency
 
   return useMemo(() => {
     const fileCategories = indexById(file.categories)
     const fileMembers = indexById(file.members)
+    const filePlanItems = indexById(file.planItems)
     const sides: Record<SideName, Side> = {
       mine: {
         category: (id) => (id ? (categoryById.get(id) ?? fileCategories.get(id)) : undefined),
         member: (id) => (id ? (memberById.get(id) ?? fileMembers.get(id)) : undefined),
+        planItem: (id) => (id ? (planItemById?.get(id) ?? filePlanItems.get(id)) : undefined),
       },
       file: {
         category: (id) => (id ? (fileCategories.get(id) ?? categoryById.get(id)) : undefined),
         member: (id) => (id ? (fileMembers.get(id) ?? memberById.get(id)) : undefined),
+        planItem: (id) => (id ? (filePlanItems.get(id) ?? planItemById?.get(id)) : undefined),
       },
     }
 
@@ -103,6 +122,20 @@ export function useRecordText(file: Tables): RecordText {
     }
     const yesNo = (value: boolean) => t(value ? 'common.yes' : 'common.no')
     const sinceMonth = (month: string, value: string) => (month === FIRST_MONTH ? value : `${monthTitle(month, locale)}: ${value}`)
+    /** Сума, що змінювалася з часом: «290 000 Ft; Вересень 2026: 310 000 Ft». */
+    const amountHistory = (rules: readonly { fromMonth: string; amount: number }[], currency: string) =>
+      normalizeAmounts(rules)
+        .map((rule) => sinceMonth(rule.fromMonth, fmt.moneyIn(rule.amount, currency)))
+        .join('; ') || EMPTY
+    const planItemName = (id: string | null, side: Side) => side.planItem(id)?.name ?? t('common.unknown')
+    /** Раз планового платежу: «Оренда квартири, 1 грудня 2026 р.». */
+    const planLink = (id: string | null, dueDate: string | null, side: Side) =>
+      id && dueDate ? `${planItemName(id, side)}, ${longDate(dueDate, locale)}` : t('import.field.noPlan')
+    const scheduleLine = (item: PlanItem) => {
+      const text = scheduleText(item.schedule, t, tn, locale)
+      const shift = item.schedule.weekendShift
+      return shift === 'none' ? text : `${text}. ${t('plan.form.weekend')}: ${t(`plan.form.weekend.${shift}`).toLocaleLowerCase(locale)}`
+    }
 
     const describe = (table: TableName, record: AnyRecord, sideName: SideName): RecordView => {
       const side = sides[sideName]
@@ -156,6 +189,54 @@ export function useRecordText(file: Tables): RecordText {
             amount: <span>{fmt.money(check.amount)}</span>,
           }
         }
+        case 'planItems': {
+          const item = record as PlanItem
+          const category = side.category(item.categoryId)
+          const income = item.kind === 'income'
+          const amount = latestAmount(item.amounts)
+          return {
+            emoji: category?.emoji || '•',
+            title: item.name,
+            sub: [
+              t(`import.planItem.${item.kind}`),
+              scheduleText(item.schedule, t, tn, locale),
+              !item.active && t('import.planItem.paused'),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            amount: <span>{fmt.moneyIn(income ? amount : -amount, item.currency, income ? 'always' : 'auto')}</span>,
+            tone: item.kind,
+          }
+        }
+        case 'occurrences': {
+          const occurrence = record as Occurrence
+          const item = side.planItem(occurrence.planItemId)
+          const category = item ? side.category(item.categoryId) : undefined
+          return {
+            emoji: category?.emoji || '📅',
+            title: planItemName(occurrence.planItemId, side),
+            sub: [
+              t('import.occurrence'),
+              shortDate(occurrence.dueDate, locale, today),
+              occurrence.skipped && t('plan.status.skipped'),
+              occurrence.date && t('import.occurrence.moved', { date: shortDate(occurrence.date, locale, today) }),
+              occurrence.amount !== null &&
+                t('import.occurrence.amount', { amount: fmt.moneyIn(occurrence.amount, item?.currency ?? base) }),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }
+        }
+        case 'budgets': {
+          const budget = record as Budget
+          const category = side.category(budget.categoryId)
+          return {
+            emoji: category?.emoji || '•',
+            title: t('limits.form.edit', { name: typeName(category, side) }),
+            sub: t('import.field.limit'),
+            amount: <span>{fmt.money(latestAmount(budget.amounts))}</span>,
+          }
+        }
         case 'household':
           return { emoji: '🏠', title: t('import.household'), sub: '' }
       }
@@ -177,6 +258,56 @@ export function useRecordText(file: Tables): RecordText {
         { fields: ['rhythm'], label: 'form.rhythm', show: (r) => t(`rhythm.${r.rhythm}`) },
         { fields: ['memberId'], label: 'form.member', show: (r, side) => memberLabel(r.memberId, side) },
         { fields: ['note'], label: 'form.note', show: (r) => r.note || EMPTY },
+        {
+          fields: ['planItemId', 'dueDate'],
+          label: 'import.field.planLink',
+          show: (r, side) => planLink(r.planItemId, r.dueDate, side),
+        },
+      ],
+      planItems: [
+        { fields: ['name'], label: 'plan.form.name', show: (r) => r.name },
+        { fields: ['kind'], label: 'records.filterKind', show: (r) => t(`kind.${r.kind}`) },
+        { fields: ['amounts', 'currency'], label: 'form.amount', show: (r) => amountHistory(r.amounts, r.currency) },
+        { fields: ['categoryId'], label: 'form.type', show: (r, side) => typeLabel(r.categoryId, side) },
+        { fields: ['memberId'], label: 'form.member', show: (r, side) => memberLabel(r.memberId, side) },
+        // Ритм випливає з розкладу, тож окремого рядка не має.
+        { fields: ['schedule', 'rhythm'], label: 'import.field.schedule', show: (r) => scheduleLine(r) },
+        {
+          fields: ['startDate'],
+          label: 'import.field.startDate',
+          show: (r) => (r.startDate ? longDate(r.startDate, locale) : t('import.field.fromStart')),
+        },
+        {
+          fields: ['endDate'],
+          label: 'plan.form.endDate',
+          show: (r) => (r.endDate ? longDate(r.endDate, locale) : t('import.field.noEnd')),
+        },
+        { fields: ['setAside'], label: 'plan.form.setAside', show: (r) => yesNo(r.setAside) },
+        { fields: ['remindDays'], label: 'plan.form.remind', show: (r) => String(r.remindDays) },
+        { fields: ['active'], label: 'import.field.active', show: (r) => yesNo(r.active) },
+      ],
+      occurrences: [
+        {
+          fields: ['planItemId', 'dueDate'],
+          label: 'import.field.planLink',
+          show: (r, side) => planLink(r.planItemId, r.dueDate, side),
+        },
+        {
+          fields: ['date'],
+          label: 'import.field.moved',
+          show: (r) => (r.date ? longDate(r.date, locale) : t('import.field.bySchedule')),
+        },
+        {
+          fields: ['amount'],
+          label: 'import.field.occAmount',
+          show: (r, side) =>
+            r.amount === null ? t('import.field.asPlanned') : fmt.moneyIn(r.amount, side.planItem(r.planItemId)?.currency ?? base),
+        },
+        { fields: ['skipped'], label: 'import.field.skipped', show: (r) => yesNo(r.skipped) },
+      ],
+      budgets: [
+        { fields: ['categoryId'], label: 'form.type', show: (r, side) => typeLabel(r.categoryId, side) },
+        { fields: ['amounts'], label: 'import.field.limit', show: (r) => amountHistory(r.amounts, base) },
       ],
       members: [
         { fields: ['name'], label: 'members.name', show: (r) => r.name },
@@ -274,7 +405,7 @@ export function useRecordText(file: Tables): RecordText {
     }
 
     return { describe, rows, created, changed }
-  }, [file, categoryById, memberById, base, t, locale, categoryName, fmt, today])
+  }, [file, categoryById, memberById, planItemById, base, t, tn, locale, categoryName, fmt, today])
 }
 
 function RecordLine({ view, note }: { view: RecordView; note?: string }) {

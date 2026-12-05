@@ -1,6 +1,17 @@
 import Dexie, { type EntityTable } from 'dexie'
-import { upgradeTablesToV2 } from '../lib/exchange'
-import type { BalanceCheck, Category, Household, Member, Rate, Tables, Transaction } from '../lib/model'
+import { upgradeTablesToV2, upgradeTablesToV3 } from '../lib/exchange'
+import type {
+  BalanceCheck,
+  Budget,
+  Category,
+  Household,
+  Member,
+  Occurrence,
+  PlanItem,
+  Rate,
+  Tables,
+  Transaction,
+} from '../lib/model'
 
 /**
  * Локальна база IndexedDB. Номер версії схеми зростає з кожною зміною.
@@ -12,6 +23,9 @@ import type { BalanceCheck, Category, Household, Member, Rate, Tables, Transacti
  * Версія 3 (етап 1.1): таблиця звірок залишку й резервний фонд у спільних налаштуваннях.
  *   Перехід 2 → 3 змінює наявний запис налаштувань, тому перед ним застосунок пропонує
  *   зберегти копію: `services/migration.ts` і екран «Оновлення даних».
+ * Версія 4 (етап 3): таблиці плану (`planItems`, `occurrences`, `budgets`) і пошук записів
+ *   за плановим платежем. Перехід 3 → 4 наявних записів не змінює, лише додає порожні таблиці;
+ *   копію перед ним застосунок пропонує так само.
  *
  * Кожна наступна версія, що змінює наявні записи, додає свій рядок у `LEGACY`
  * у `services/migration.ts`, щоб копію перед оновленням було з чого зібрати.
@@ -62,7 +76,7 @@ export interface Snapshot {
 }
 
 export const DB_NAME = 'finance'
-export const DB_VERSION = 3
+export const DB_VERSION = 4
 
 export class FinanceDb extends Dexie {
   local!: EntityTable<LocalSetting, 'key'>
@@ -70,6 +84,9 @@ export class FinanceDb extends Dexie {
   members!: EntityTable<Member, 'id'>
   categories!: EntityTable<Category, 'id'>
   transactions!: EntityTable<Transaction, 'id'>
+  planItems!: EntityTable<PlanItem, 'id'>
+  occurrences!: EntityTable<Occurrence, 'id'>
+  budgets!: EntityTable<Budget, 'id'>
   rates!: EntityTable<Rate, 'id'>
   balanceChecks!: EntityTable<BalanceCheck, 'id'>
   household!: EntityTable<Household, 'id'>
@@ -89,7 +106,7 @@ export class FinanceDb extends Dexie {
       household: 'id',
       snapshots: 'key',
     })
-    this.version(DB_VERSION)
+    this.version(3)
       .stores({ balanceChecks: 'id, date' })
       .upgrade(async (tx) => {
         // Те саме перетворення, що й для файлу формату 1: фонду ще немає, звірок теж.
@@ -104,6 +121,22 @@ export class FinanceDb extends Dexie {
           .toCollection()
           .modify((row) => {
             row.tables = upgradeTablesToV2(row.tables)
+          })
+      })
+    this.version(DB_VERSION)
+      .stores({
+        planItems: 'id',
+        occurrences: 'id',
+        budgets: 'id',
+        // Записи з `planItemId: null` в індекс не потрапляють: він містить лише оплати планових платежів.
+        transactions: 'id, date, createdAt, planItemId',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<{ tables: Record<string, unknown> }>('snapshots')
+          .toCollection()
+          .modify((row) => {
+            row.tables = upgradeTablesToV3(row.tables)
           })
       })
   }

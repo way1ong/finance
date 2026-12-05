@@ -91,7 +91,7 @@ function ImportBody({ file, choices, onDone }: ImportBodyProps) {
   if (!preview) return <div className="page-body import-body" />
 
   const counts = (c: Record<TableName, number>) =>
-    t('exchange.counts', { transactions: c.transactions, members: c.members, categories: c.categories })
+    t('exchange.counts', { transactions: c.transactions, members: c.members, categories: c.categories, planItems: c.planItems })
   const author = file.tables.members.find((m) => m.id === file.memberId)?.name
 
   const run = async (work: () => Promise<ImportOutcome>) => {

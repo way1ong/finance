@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
+import { usePlan, type Plan } from '../app/plan'
 import { useBalanceChecks, useFormat, useTransaction, useTransactions } from '../app/queries'
 import { goUp } from '../app/router'
 import { useToday } from '../app/today'
@@ -16,14 +17,16 @@ import { Segmented } from '../components/Segmented'
 import { displayInput, fitDecimals, inputToMinor, minorToInput, pressKey, type AmountKey } from '../lib/amountInput'
 import { balanceEffect, balanceOn, coveringCheck } from '../lib/balance'
 import { buildTree } from '../lib/categories'
-import { addDays, isIsoDate } from '../lib/date'
+import { addDays, isIsoDate, type IsoDate } from '../lib/date'
 import { LIMITS } from '../lib/exchange'
 import { dateTime, formatRate, shortDate } from '../lib/format'
 import { selectableMembers } from '../lib/members'
 import { KINDS, RHYTHMS, type Category, type Kind, type Rhythm, type Transaction } from '../lib/model'
 import { currencySymbol, decimalsOf, normalizeRate } from '../lib/money'
+import { describeOccurrence } from '../lib/plan'
 import { toBaseAmount } from '../lib/rates'
 import { reserveFor, reserveWarning } from '../lib/reserve'
+import { shiftWeekend } from '../lib/schedule'
 import { recentCategoryIds } from '../lib/transactions'
 import { addRate, deleteTransaction, saveTransaction } from '../services/store'
 
@@ -33,10 +36,63 @@ interface RecordFormProps {
   query: Record<string, string>
 }
 
+/** Плановий платіж і дата за розкладом, за які запис є оплатою. */
+interface PlanLink {
+  planItemId: string
+  dueDate: IsoDate
+}
+
+/**
+ * З чим форма відкривається: наявний запис, оплата планового платежу (`?plan=<id>&due=<дата>`,
+ * усе підставлено з плану, дата — сьогодні) або порожній новий запис.
+ */
+function startValues(existing: Transaction | null, query: Record<string, string>, plan: Plan, baseCurrency: string, today: IsoDate) {
+  if (existing) {
+    return {
+      kind: existing.kind,
+      currency: existing.currency,
+      input: minorToInput(existing.amount, decimalsOf(existing.currency)),
+      categoryId: existing.categoryId as string | null,
+      date: existing.date,
+      memberId: existing.memberId,
+      rhythm: existing.rhythm,
+      note: existing.note,
+      link: existing.planItemId && existing.dueDate ? ({ planItemId: existing.planItemId, dueDate: existing.dueDate } as PlanLink) : null,
+    }
+  }
+  const item = plan.index.itemById.get(query.plan ?? '')
+  if (item && isIsoDate(query.due)) {
+    const occurrence = describeOccurrence(item, query.due, plan.index, plan.ctx, today)
+    return {
+      kind: item.kind,
+      currency: item.currency,
+      input: minorToInput(occurrence.amount, decimalsOf(item.currency)),
+      categoryId: item.categoryId as string | null,
+      date: today,
+      memberId: item.memberId,
+      rhythm: item.rhythm,
+      note: item.name,
+      link: { planItemId: item.id, dueDate: query.due } as PlanLink | null,
+    }
+  }
+  return {
+    kind: (query.kind === 'income' ? 'income' : 'expense') as Kind,
+    currency: baseCurrency,
+    input: '',
+    categoryId: null as string | null,
+    date: isIsoDate(query.date) ? query.date : today,
+    memberId: null as string | null,
+    rhythm: 'variable' as Rhythm,
+    note: '',
+    link: null as PlanLink | null,
+  }
+}
+
 export function RecordForm({ id, query }: RecordFormProps) {
   const { t } = useI18n()
   const existing = useTransaction(id)
-  if (existing === undefined) return null
+  const plan = usePlan()
+  if (existing === undefined || !plan) return null
   if (id && (!existing || existing.deleted)) {
     return (
       <div className="form-screen">
@@ -47,7 +103,7 @@ export function RecordForm({ id, query }: RecordFormProps) {
       </div>
     )
   }
-  return <Form key={id ?? 'new'} existing={existing} query={query} />
+  return <Form key={id ?? 'new'} existing={existing} query={query} plan={plan} />
 }
 
 function FormHeader({ title, onDelete }: { title: string; onDelete?: () => void }) {
@@ -69,7 +125,7 @@ function FormHeader({ title, onDelete }: { title: string; onDelete?: () => void 
   )
 }
 
-function Form({ existing, query }: { existing: Transaction | null; query: Record<string, string> }) {
+function Form({ existing, query, plan }: { existing: Transaction | null; query: Record<string, string>; plan: Plan }) {
   const { t, locale, categoryName } = useI18n()
   const { household, categories, members, rates, categoryById, memberById, reserveFund } = useData()
   const fmt = useFormat()
@@ -80,14 +136,17 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
   // Мить, з якою новий запис стає в один ряд зі звірками залишку; наявний запис має свою.
   const [openedAt] = useState(() => new Date().toISOString())
 
-  const [kind, setKind] = useState<Kind>(existing?.kind ?? (query.kind === 'income' ? 'income' : 'expense'))
-  const [currency, setCurrency] = useState(existing?.currency ?? household.baseCurrency)
-  const [input, setInput] = useState(() => (existing ? minorToInput(existing.amount, decimalsOf(existing.currency)) : ''))
-  const [categoryId, setCategoryId] = useState<string | null>(existing?.categoryId ?? null)
-  const [date, setDate] = useState(existing?.date ?? (isIsoDate(query.date) ? query.date : today))
-  const [memberId, setMemberId] = useState<string | null>(existing?.memberId ?? null)
-  const [rhythm, setRhythm] = useState<Rhythm>(existing?.rhythm ?? 'variable')
-  const [note, setNote] = useState(existing?.note ?? '')
+  const [start] = useState(() => startValues(existing, query, plan, household.baseCurrency, today))
+  const [kind, setKind] = useState<Kind>(start.kind)
+  const [currency, setCurrency] = useState(start.currency)
+  const [input, setInput] = useState(start.input)
+  const [categoryId, setCategoryId] = useState<string | null>(start.categoryId)
+  const [date, setDate] = useState(start.date)
+  const [memberId, setMemberId] = useState<string | null>(start.memberId)
+  const [rhythm, setRhythm] = useState<Rhythm>(start.rhythm)
+  const [note, setNote] = useState(start.note)
+  // Зв'язок із плановим платежем: саме він робить раз «сплаченим».
+  const [link, setLink] = useState<PlanLink | null>(start.link)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -98,8 +157,8 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
   const [rateInvalid, setRateInvalid] = useState(false)
   // Явне прохання перерахувати вже збережену суму за чинним курсом.
   const [recalculate, setRecalculate] = useState(false)
-  // Ритм і персонаж підставляються з типу, доки користувач не вибрав їх сам.
-  const touched = useRef({ member: Boolean(existing), rhythm: Boolean(existing) })
+  // Ритм і персонаж підставляються з типу, доки користувач не вибрав їх сам; в оплаті за планом вони вже взяті з платежу.
+  const touched = useRef({ member: Boolean(existing || start.link), rhythm: Boolean(existing || start.link) })
 
   const decimals = decimalsOf(currency)
   const amount = inputToMinor(input, decimals)
@@ -172,13 +231,17 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
     setSaving(true)
     setFailed(false)
     try {
-      await saveTransaction({ date, kind, amount, currency, categoryId, rhythm, memberId, note }, existing?.id, { recalculate })
+      await saveTransaction(
+        { date, kind, amount, currency, categoryId, rhythm, memberId, note, planItemId: link?.planItemId ?? null, dueDate: link?.dueDate ?? null },
+        existing?.id,
+        { recalculate },
+      )
       goUp('records')
     } catch {
       setFailed(true)
       setSaving(false)
     }
-  }, [canSave, categoryId, date, kind, amount, currency, rhythm, memberId, note, existing?.id, recalculate])
+  }, [canSave, categoryId, date, kind, amount, currency, rhythm, memberId, note, link, existing?.id, recalculate])
 
   const closeRate = () => {
     setRateEditing(false)
@@ -226,7 +289,16 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
   const dateText =
     date === today ? t('common.today') : date === addDays(today, -1) ? t('common.yesterday') : shortDate(date, locale, today)
 
-  const title = existing ? t('form.edit') : kind === 'income' ? t('form.newIncome') : t('form.newExpense')
+  // Платіж, за який це оплата; якщо його вже прибрали з плану, зв'язок лишається в записі, але рядка про нього немає.
+  const linkedItem = link ? plan.index.itemById.get(link.planItemId) : undefined
+  const linked = link && linkedItem ? describeOccurrence(linkedItem, link.dueDate, plan.index, plan.ctx, today) : null
+  const title = existing
+    ? t('form.edit')
+    : linked
+      ? t(kind === 'income' ? 'form.planPayIncome' : 'form.planPayExpense')
+      : kind === 'income'
+        ? t('form.newIncome')
+        : t('form.newExpense')
   const author = (memberId_: string | null) => (memberId_ && memberById.get(memberId_)?.name) || t('common.unknown')
 
   return (
@@ -234,12 +306,27 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
       <FormHeader title={title} onDelete={existing ? () => setConfirmDelete(true) : undefined} />
 
       <div className="form-body">
-        <Segmented<Kind>
-          label={t('records.filterKind')}
-          value={kind}
-          onChange={changeKind}
-          options={KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) }))}
-        />
+        {/* Вид оплати за планом задає сам платіж. */}
+        {linked ? (
+          <p className="plan-link" role="status">
+            <span>
+              {t('form.planLink', {
+                name: linked.item.name,
+                date: shortDate(shiftWeekend(linked.dueDate, linked.item.schedule.weekendShift), locale, today),
+              })}
+            </span>
+            <button type="button" className="link" onClick={() => setLink(null)}>
+              {t('form.planUnlink')}
+            </button>
+          </p>
+        ) : (
+          <Segmented<Kind>
+            label={t('records.filterKind')}
+            value={kind}
+            onChange={changeKind}
+            options={KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) }))}
+          />
+        )}
 
         <div className={`amount-row${currencyOptions.length > 1 ? '' : ' plain'}`}>
           <output className={`amount-display ${kind}${amount === 0 ? ' empty' : ''}`} aria-label={t('form.amount')}>

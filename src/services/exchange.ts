@@ -23,18 +23,15 @@ import { checked } from './store'
  * і повне відновлення з файлу (заміна всіх даних) — для власної резервної копії.
  */
 
-const SYNCED = [db.members, db.categories, db.transactions, db.rates, db.balanceChecks, db.household] as const
+const SYNCED = TABLE_NAMES.map((name) => db[name])
 
 /** Усі таблиці, що синхронізуються, разом із видаленими записами. */
 export async function readTables(): Promise<Tables> {
-  return db.transaction('r', SYNCED, async () => ({
-    members: await db.members.toArray(),
-    categories: await db.categories.toArray(),
-    transactions: await db.transactions.toArray(),
-    rates: await db.rates.toArray(),
-    balanceChecks: await db.balanceChecks.toArray(),
-    household: await db.household.toArray(),
-  }))
+  return db.transaction('r', SYNCED, async () => {
+    const out = {} as Record<TableName, unknown[]>
+    for (const name of TABLE_NAMES) out[name] = await db[name].toArray()
+    return out as unknown as Tables
+  })
 }
 
 async function writeTables(tables: Tables): Promise<void> {

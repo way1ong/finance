@@ -12,6 +12,7 @@ import {
   rememberImport,
   serializeExport,
   upgradeTablesToV2,
+  upgradeTablesToV3,
   type ExportFile,
 } from './exchange'
 import { generateFakeData } from './fakeData'
@@ -28,10 +29,16 @@ const file = buildExport(data.tables, meta)
 const clone = (): ExportFile => JSON.parse(serializeExport(file)) as ExportFile
 const parse = (value: unknown) => parseExport(typeof value === 'string' ? value : JSON.stringify(value))
 
-/** Таблиці такими, якими вони були у форматі 1: без звірок і без резервного фонду. */
+/** Таблиці такими, якими вони були у форматі 2: без плану й лімітів, записи ще не позначені платежами. */
+function toV2(tables: Tables): Record<string, unknown[]> {
+  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = tables
+  return { ...rest, transactions: transactions.map((t) => ({ ...t, planItemId: null, dueDate: null })) }
+}
+
+/** Таблиці такими, якими вони були у форматі 1: ще й без звірок і без резервного фонду. */
 function toV1(tables: Tables): Record<string, unknown[]> {
-  const { balanceChecks: _checks, household, ...rest } = tables
-  return { ...rest, household: household.map(({ reserveFund: _fund, ...row }) => row) }
+  const { balanceChecks: _checks, household, ...rest } = toV2(tables)
+  return { ...rest, household: (household as Tables['household']).map(({ reserveFund: _fund, ...row }) => row) }
 }
 
 describe('buildExport', () => {
@@ -105,6 +112,22 @@ describe('parseExport', () => {
     ['таблиці звірок немає', (f) => delete (f.tables as { balanceChecks?: unknown }).balanceChecks, /tables\.balanceChecks/],
     ['два записи налаштувань', (f) => f.tables.household.push(f.tables.household[0]!), /tables\.household/],
     ['таблиці немає', (f) => delete (f.tables as { rates?: unknown }).rates, /tables\.rates/],
+    ['таблиці плану немає', (f) => delete (f.tables as { planItems?: unknown }).planItems, /tables\.planItems/],
+    ['плановий платіж без суми', (f) => (f.tables.planItems[0]!.amounts = []), /tables\.planItems\.0\.amounts/],
+    ['від\'ємна сума платежу', (f) => (f.tables.planItems[0]!.amounts[0]!.amount = -1), /planItems\.0\.amounts\.0\.amount/],
+    ['розклад із нульовим кроком', (f) => (f.tables.planItems[0]!.schedule.every = 0), /planItems\.0\.schedule\.every/],
+    [
+      'розклад із невідомою одиницею',
+      (f) => ((f.tables.planItems[0]!.schedule as { unit: string }).unit = 'day'),
+      /planItems\.0\.schedule\.unit/,
+    ],
+    ['розклад із неіснуючою датою', (f) => (f.tables.planItems[0]!.schedule.anchorDate = '2026-02-30'), /schedule\.anchorDate/],
+    ['нагадування за рік', (f) => (f.tables.planItems[0]!.remindDays = 365), /planItems\.0\.remindDays/],
+    ['виняток із чужим id', (f) => (f.tables.occurrences[0]!.id = 'occ:other:2026-12-15'), /tables\.occurrences\.0/],
+    ['виняток з іншою датою, ніж у id', (f) => (f.tables.occurrences[0]!.dueDate = '2026-01-01'), /tables\.occurrences\.0/],
+    ['дробова сума винятку', (f) => (f.tables.occurrences[0]!.amount = 0.5), /tables\.occurrences\.0\.amount/],
+    ['ліміт із чужим id', (f) => (f.tables.budgets[0]!.id = 'budget:other'), /tables\.budgets\.0/],
+    ['ліміт без місяця', (f) => (f.tables.budgets[0]!.amounts[0]!.fromMonth = '2026-00'), /budgets\.0\.amounts\.0\.fromMonth/],
     ['немає телефона', (f) => delete (f as { deviceId?: string }).deviceId, /deviceId/],
     [
       'повторюваний id',
@@ -143,6 +166,42 @@ describe('parseExport', () => {
   })
 })
 
+describe('файл формату 2', () => {
+  const old = buildLegacyExport(toV2(data.tables), 2, meta)
+
+  it('копія перед оновленням не має таблиць плану', () => {
+    expect(old.formatVersion).toBe(2)
+    expect(Object.keys(old.tables).sort()).toEqual(['balanceChecks', 'categories', 'household', 'members', 'rates', 'transactions'])
+  })
+
+  it('відкривається: плану й лімітів немає, решта без змін', () => {
+    const result = parse(old)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(result.file.tables.planItems).toEqual([])
+    expect(result.file.tables.occurrences).toEqual([])
+    expect(result.file.tables.budgets).toEqual([])
+    expect(result.file.tables.transactions).toEqual(old.tables.transactions)
+    expect(result.file.tables.balanceChecks).toEqual(data.tables.balanceChecks)
+    expect(result.file.tables.household).toEqual(data.tables.household)
+  })
+
+  it('файл формату 3 без таблиць плану не добудовується', () => {
+    const result = parse({ ...old, formatVersion: 3 })
+    expect(!result.ok && result.reason).toBe('invalid')
+  })
+
+  it('upgradeTablesToV3 не чіпає вже оновлених таблиць', () => {
+    const upgraded = upgradeTablesToV3(data.tables as unknown as Record<string, unknown>)
+    expect(upgraded.planItems).toBe(data.tables.planItems)
+    expect(upgraded.occurrences).toBe(data.tables.occurrences)
+    expect(upgraded.budgets).toBe(data.tables.budgets)
+    expect(upgraded.transactions).toBe(data.tables.transactions)
+    expect(upgradeTablesToV3({ members: 'x' })).toEqual({ members: 'x', planItems: [], occurrences: [], budgets: [] })
+  })
+})
+
 describe('файл формату 1', () => {
   const old = buildLegacyExport(toV1(data.tables), 1, meta)
 
@@ -160,8 +219,9 @@ describe('файл формату 1', () => {
     if (!result.ok) return
     expect(result.file.formatVersion).toBe(FORMAT_VERSION)
     expect(result.file.tables.balanceChecks).toEqual([])
+    expect(result.file.tables.planItems).toEqual([])
     expect(result.file.tables.household[0]!.reserveFund).toEqual([])
-    expect(result.file.tables.transactions).toEqual(data.tables.transactions)
+    expect(result.file.tables.transactions).toEqual(old.tables.transactions)
     expect(result.file.tables.members).toEqual(data.tables.members)
     // Версія запису налаштувань не змінюється: на обох телефонах перетворення однакове.
     expect(result.file.tables.household[0]!.rev).toBe(data.tables.household[0]!.rev)
@@ -262,5 +322,7 @@ describe('countRecords', () => {
     expect(counts.transactions).toBe(data.tables.transactions.length)
     expect(counts.balanceChecks).toBe(1)
     expect(counts.household).toBe(1)
+    expect(counts.planItems).toBe(data.tables.planItems.length)
+    expect(counts.budgets).toBe(data.tables.budgets.length)
   })
 })

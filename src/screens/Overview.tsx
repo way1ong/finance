@@ -1,35 +1,44 @@
 import { useMemo } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
+import { useForecast, usePlan } from '../app/plan'
 import { useFormat, useLedger, useLocal } from '../app/queries'
 import { navigate, withQuery } from '../app/router'
 import { useToday } from '../app/today'
 import { useViewMonth } from '../app/viewMonth'
 import { Avatar } from '../components/Avatar'
 import { Fab } from '../components/Fab'
+import { ForecastCallout } from '../components/ForecastCallout'
 import { Icon } from '../components/Icon'
 import { MonthNav } from '../components/MonthNav'
+import { OccurrenceList } from '../components/OccurrenceList'
 import { Page, Section } from '../components/Page'
 import { TxRow } from '../components/TxRow'
 import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI, balanceOn, isUnrecorded, lastCheck } from '../lib/balance'
 import { clampDate, diffDays, isoOf } from '../lib/date'
 import { shortDayLabel } from '../lib/format'
 import { sortMembers } from '../lib/members'
+import { nextIncome, upcoming } from '../lib/plan'
 import { reserveFor, reserveState } from '../lib/reserve'
+import { setAsideLines, setAsideTotal } from '../lib/setAside'
 import { inRange, totals, totalsByCategory, totalsByMember } from '../lib/transactions'
 
 /** Через скільки днів без експорту Огляд нагадує про копію. */
 const BACKUP_REMINDER_DAYS = 14
 const TOP_TYPES = 6
 const RECENT = 5
+/** Скільки найближчих платежів видно на Огляді; решта — у Плані. */
+const UPCOMING_ROWS = 5
 
 export function Overview() {
   const { t, locale, categoryName } = useI18n()
   const { household, categories, categoryById, memberById, members, reserveFund } = useData()
-  const { range, current } = useViewMonth()
+  const { range, current, isCurrent } = useViewMonth()
   const fmt = useFormat()
   const today = useToday()
   const ledger = useLedger()
+  const plan = usePlan()
+  const forecast = useForecast()
   const lastExportAt = useLocal<string>('lastExportAt')
   const firstRunAt = useLocal<string>('firstRunAt')
 
@@ -55,13 +64,28 @@ export function Overview() {
     }
   }, [ledger, range.from, range.to, household, today, categories, members])
 
-  if (!ledger || !view || lastExportAt === undefined || firstRunAt === undefined) return <Page header={<MonthNav />}>{null}</Page>
+  const planView = useMemo(() => {
+    if (!plan) return null
+    const income = nextIncome(plan.index, plan.ctx, today)
+    const attention = plan.attention.map((item) => item.occurrence)
+    return {
+      attention,
+      setAside: setAsideTotal(setAsideLines(plan.index, plan.ctx, today)),
+      // Надходження, що вже стоїть у «Потребують уваги», вдруге не показується.
+      income: income && !attention.some((occurrence) => occurrence.key === income.key) ? income : null,
+      upcoming: upcoming(plan.index, plan.ctx, today).filter((occurrence) => occurrence.key !== income?.key),
+    }
+  }, [plan, today])
+
+  if (!ledger || !view || !planView || lastExportAt === undefined || firstRunAt === undefined) {
+    return <Page header={<MonthNav />}>{null}</Page>
+  }
 
   const { list, sum, hidden, balance, checked, byType, byMember, recent } = view
-  // Фонд і вільний залишок — про сьогодні, який би місяць не був відкритий, як і сам залишок.
+  // Фонд, відкладене й вільний залишок — про сьогодні, який би місяць не був відкритий, як і сам залишок.
   const fund = reserveFor(current, reserveFund)
   const dayWords = { today: t('common.today'), yesterday: t('common.yesterday') }
-  const reserve = reserveState(balance, fund)
+  const reserve = reserveState(balance, fund, planView.setAside)
   // Новий запис із відкритого минулого чи майбутнього місяця отримує дату з цього місяця.
   const newDate = clampDate(today, range.from, range.to)
   const backupFrom = lastExportAt ?? firstRunAt
@@ -72,6 +96,12 @@ export function Overview() {
 
   return (
     <Page header={<MonthNav />}>
+      {planView.attention.length > 0 && (
+        <Section title={t('overview.attention')}>
+          <OccurrenceList occurrences={planView.attention} />
+        </Section>
+      )}
+
       <div className="summary">
         <div className="card metric">
           <span className="metric-label">{t('overview.income')}</span>
@@ -99,11 +129,20 @@ export function Overview() {
         </button>
         {reserve.kind !== 'none' && (
           <>
-            <button type="button" className="card metric metric-button" onClick={() => navigate('more/household')}>
-              <span className="metric-label">{t('overview.reserve')}</span>
-              <strong className="metric-value">{fmt.money(fund)}</strong>
-            </button>
-            <div className="card metric">
+            {fund > 0 && (
+              <button type="button" className="card metric metric-button" onClick={() => navigate('more/household')}>
+                <span className="metric-label">{t('overview.reserve')}</span>
+                <strong className="metric-value">{fmt.money(fund)}</strong>
+              </button>
+            )}
+            {planView.setAside > 0 && (
+              <button type="button" className="card metric metric-button" onClick={() => navigate('plan/items')}>
+                <span className="metric-label">{t('overview.setAside')}</span>
+                <strong className="metric-value">{fmt.money(planView.setAside)}</strong>
+              </button>
+            )}
+            {/* Коли є і фонд, і відкладене, вільний залишок стоїть під ними на всю ширину. */}
+            <div className={`card metric${fund > 0 && planView.setAside > 0 ? ' metric-wide' : ''}`}>
               <span className="metric-label">{t('overview.free')}</span>
               <strong className={`metric-value ${reserve.free < 0 ? 'neg' : ''}`}>{fmt.money(reserve.free)}</strong>
             </div>
@@ -122,6 +161,20 @@ export function Overview() {
           </div>
         </div>
       )}
+
+      {reserve.kind === 'setAsideShort' && (
+        <div className="card callout" role="status">
+          <span className="callout-icon">
+            <Icon name="warning" />
+          </span>
+          <div className="callout-main">
+            <strong>{t('overview.setAsideShortTitle')}</strong>
+            <p>{t('overview.setAsideShortText', { amount: fmt.money(reserve.shortfall) })}</p>
+          </div>
+        </div>
+      )}
+
+      {forecast && <ForecastCallout result={forecast} link />}
 
       {backupDue && (
         <div className="card callout">
@@ -171,6 +224,25 @@ export function Overview() {
             <Icon name="chevron" size={18} />
           </span>
         </button>
+      )}
+
+      {isCurrent && planView.income && (
+        <Section title={t('overview.nextIncome')}>
+          <OccurrenceList occurrences={[planView.income]} />
+        </Section>
+      )}
+
+      {isCurrent && planView.upcoming.length > 0 && (
+        <Section
+          title={t('overview.upcoming')}
+          action={
+            <button type="button" className="link" onClick={() => navigate('plan')}>
+              {t('overview.allPlan')}
+            </button>
+          }
+        >
+          <OccurrenceList occurrences={planView.upcoming.slice(0, UPCOMING_ROWS)} />
+        </Section>
       )}
 
       {list.length === 0 && (

@@ -1,15 +1,22 @@
+import type { AmountRule } from './amounts'
 import { balanceAt } from './balance'
 import { presetId, seedCategories } from './categories'
 import { addDays, daysInMonth, toIso, weekdayOf, type IsoDate } from './date'
 import {
   HOUSEHOLD_ID,
+  budgetId,
+  occurrenceId,
   type BalanceCheck,
+  type Budget,
   type Household,
   type Kind,
   type Member,
   type MemberKind,
+  type Occurrence,
+  type PlanItem,
   type Rate,
   type Rhythm,
+  type Schedule,
   type Tables,
   type Transaction,
 } from './model'
@@ -17,6 +24,7 @@ import { DEFAULT_BASE_CURRENCY } from './money'
 import { FIRST_MONTH, addMonths, parseMonthKey, type MonthKey } from './month'
 import { toBaseAmount } from './rates'
 import { createRecord, type Stamp } from './record'
+import { defaultRemindDays, rhythmOf, shiftWeekend } from './schedule'
 
 /**
  * Генератор вигаданих даних для тестів і знімків екрана. Справжніх фінансових
@@ -106,8 +114,100 @@ export function generateFakeData(options: FakeOptions): FakeData {
     rate('UAH', startDate, '8.9'),
   ]
 
+  /* ---------- План ---------- */
+  // Окремий генератор випадкових чисел: план не зсуває числа, з яких складаються записи.
+  const planRandom = mulberry32(seed ^ 0x51ed270b)
+  const planHex = (n: number) => Array.from({ length: n }, () => '0123456789abcdef'[Math.floor(planRandom() * 16)]).join('')
+  const planStamp = (now: string): Stamp => ({
+    by: adam.id,
+    now,
+    uid: () => `${planHex(8)}-${planHex(4)}-4${planHex(3)}-a${planHex(3)}-${planHex(12)}`,
+    rev: () => planHex(12),
+  })
+  const monthAt = (i: number) => parseMonthKey(addMonths(firstMonth, i))
+  /** День `d` у місяці з номером `i` від початку історії. */
+  const dayIn = (i: number, d: number): IsoDate => {
+    const { year, month } = monthAt(i)
+    return toIso(year, month, Math.min(d, daysInMonth(year, month)))
+  }
+  /** Перший місяць історії, що припадає на один із календарних місяців. */
+  const firstIndexOf = (...calendarMonths: number[]) => {
+    for (let i = 0; i < 12; i++) if (calendarMonths.includes(monthAt(i).month)) return i
+    return 0
+  }
+  const plan = (
+    name: string,
+    kind: Kind,
+    presetKey: string,
+    amounts: number | AmountRule[],
+    schedule: Partial<Schedule> & Pick<Schedule, 'anchorDate'>,
+    extra: Partial<Pick<PlanItem, 'memberId' | 'endDate' | 'setAside'>> = {},
+  ): PlanItem => {
+    const full: Schedule = { unit: 'month', every: 1, weekendShift: 'none', ...schedule }
+    const rhythm = rhythmOf(full)
+    return createRecord<PlanItem>(
+      {
+        name,
+        kind,
+        categoryId: presetId(`${kind}.${presetKey}`),
+        rhythm,
+        memberId: null,
+        currency: DEFAULT_BASE_CURRENCY,
+        amounts: typeof amounts === 'number' ? [{ fromMonth: FIRST_MONTH, amount: amounts }] : amounts,
+        schedule: full,
+        startDate: null,
+        endDate: null,
+        setAside: false,
+        remindDays: defaultRemindDays(kind, rhythm),
+        active: true,
+        ...extra,
+      },
+      planStamp(setupTime),
+    )
+  }
+  /** Місяць, з якого зросла зарплата Адама й ліміт на їжу. */
+  const raiseIndex = 8
+  const raiseMonth = addMonths(firstMonth, raiseIndex)
+  const plans = {
+    salaryAdam: plan(
+      'Зарплата Адама',
+      'income',
+      'salary',
+      [
+        { fromMonth: FIRST_MONTH, amount: 620_000 },
+        { fromMonth: raiseMonth, amount: 655_000 },
+      ],
+      { anchorDate: dayIn(0, 10), weekendShift: 'before' },
+      { memberId: adam.id },
+    ),
+    salaryEve: plan('Зарплата Єви', 'income', 'salary', 480_000, { anchorDate: dayIn(0, 5), weekendShift: 'before' }, { memberId: eve.id }),
+    rent: plan('Оренда квартири', 'expense', 'housing.rent', 290_000, { anchorDate: dayIn(0, 1) }),
+    utilities: plan('Комунальні', 'expense', 'housing.utilities', 55_000, { anchorDate: dayIn(0, 15) }),
+    telecom: plan('Інтернет і телефони', 'expense', 'housing.telecom', 14_990, { anchorDate: dayIn(0, 20) }),
+    loan: plan('Кредит за авто', 'expense', 'loans', 85_000, { anchorDate: dayIn(0, 8) }, { endDate: dayIn(months + 9, 8) }),
+    netflix: plan('Netflix', 'expense', 'subscriptions', 4_490, { anchorDate: dayIn(0, 3) }),
+    spotify: plan('Spotify', 'expense', 'subscriptions', 2_990, { anchorDate: dayIn(0, 12) }, { memberId: adam.id }),
+    insurance: plan('КАСКО на рік', 'expense', 'car.insurance', 118_000, { unit: 'year', anchorDate: dayIn(firstIndexOf(3), 14) }, { setAside: true }),
+    vet: plan('Щеплення тварин', 'expense', 'pets.vet', 30_000, { every: 6, anchorDate: dayIn(2, 20) }, { setAside: true }),
+    service: plan(
+      'ТО авто',
+      'expense',
+      'car.service',
+      70_000,
+      { every: 6, anchorDate: dayIn(firstIndexOf(4, 10), 15) },
+      { memberId: adam.id, setAside: true },
+    ),
+    gifts: plan('Подарунки до свят', 'expense', 'other', 60_000, { unit: 'once', anchorDate: addDays(today, 16) }),
+  }
+
   /* ---------- Записи ---------- */
   const transactions: Transaction[] = []
+  /** Оплата планового платежу: `due` — дата за розкладом. `unpaid` — запису немає, платіж чекає оплати. */
+  interface Link {
+    plan: PlanItem
+    due: IsoDate
+    unpaid?: boolean
+  }
   const add = (
     date: IsoDate,
     kind: Kind,
@@ -117,30 +217,32 @@ export function generateFakeData(options: FakeOptions): FakeData {
     memberId: string | null,
     note = '',
     currency = DEFAULT_BASE_CURRENCY,
+    link?: Link,
   ) => {
     if (date > today || date < startDate) return
     const base = toBaseAmount(amount, currency, date, household.baseCurrency, rates)
     if (!base) throw new Error(`no rate for ${currency}`)
     const time = `${String(int(7, 21)).padStart(2, '0')}:${String(int(0, 59)).padStart(2, '0')}:${String(int(0, 59)).padStart(2, '0')}`
-    transactions.push(
-      createRecord<Transaction>(
-        {
-          date,
-          kind,
-          amount,
-          currency,
-          baseAmount: base.baseAmount,
-          categoryId: presetId(`${kind}.${presetKey}`),
-          rhythm,
-          memberId,
-          note,
-          planItemId: null,
-          dueDate: null,
-        },
-        stampAt(pick(adults), `${date}T${time}.000Z`),
-      ),
+    const record = createRecord<Transaction>(
+      {
+        date,
+        kind,
+        amount,
+        currency,
+        baseAmount: base.baseAmount,
+        categoryId: presetId(`${kind}.${presetKey}`),
+        rhythm,
+        memberId,
+        note,
+        planItemId: link?.plan.id ?? null,
+        dueDate: link?.due ?? null,
+      },
+      stampAt(pick(adults), `${date}T${time}.000Z`),
     )
+    // Випадкові числа витрачено в будь-якому разі: несплачений платіж не зсуває решту записів.
+    if (!link?.unpaid) transactions.push(record)
   }
+  const paid = (item: PlanItem, due: IsoDate, unpaid = false): [string, string, Link] => ['', DEFAULT_BASE_CURRENCY, { plan: item, due, unpaid }]
   const round = (value: number, step: number) => Math.round(value / step) * step
   /** Зарплата у вихідний приходить у п'ятницю перед ним. */
   const workday = (date: IsoDate): IsoDate => {
@@ -154,17 +256,30 @@ export function generateFakeData(options: FakeOptions): FakeData {
     const anyDay = () => day(int(1, daysInMonth(year, month)))
     const winter = [11, 12, 1, 2].includes(month)
 
-    add(workday(day(10)), 'income', 'salary', 'fixed', i >= 8 ? 655_000 : 620_000, adam.id)
-    add(workday(day(5)), 'income', 'salary', 'fixed', 480_000, eve.id)
+    add(workday(day(10)), 'income', 'salary', 'fixed', i >= raiseIndex ? 655_000 : 620_000, adam.id, ...paid(plans.salaryAdam, day(10)))
+    add(workday(day(5)), 'income', 'salary', 'fixed', 480_000, eve.id, ...paid(plans.salaryEve, day(5)))
     if (chance(0.35)) add(anyDay(), 'income', 'business', 'variable', round(int(60_000, 180_000), 1000), eve.id, 'замовлення')
     if (month === 12) add(day(20), 'income', 'other', 'oneoff', 100_000, null, 'подарунок від батьків')
 
-    add(day(1), 'expense', 'housing.rent', 'fixed', 290_000, null)
-    add(day(15), 'expense', 'housing.utilities', 'fixed', round(int(38_000, 62_000) + (winter ? 25_000 : 0), 100), null)
-    add(day(20), 'expense', 'housing.telecom', 'fixed', 14_990, null)
-    add(day(8), 'expense', 'loans', 'fixed', 85_000, null, 'авто')
-    add(day(3), 'expense', 'subscriptions', 'fixed', 4_490, null, 'Netflix')
-    add(day(12), 'expense', 'subscriptions', 'fixed', 2_990, adam.id, 'Spotify')
+    add(day(1), 'expense', 'housing.rent', 'fixed', 290_000, null, ...paid(plans.rent, day(1)))
+    add(
+      day(15),
+      'expense',
+      'housing.utilities',
+      'fixed',
+      round(int(38_000, 62_000) + (winter ? 25_000 : 0), 100),
+      null,
+      ...paid(plans.utilities, day(15)),
+    )
+    add(day(20), 'expense', 'housing.telecom', 'fixed', 14_990, null, ...paid(plans.telecom, day(20)))
+    add(day(8), 'expense', 'loans', 'fixed', 85_000, null, 'авто', DEFAULT_BASE_CURRENCY, { plan: plans.loan, due: day(8) })
+    // Останній платіж за Netflix ще не внесено: на Огляді він прострочений.
+    add(day(3), 'expense', 'subscriptions', 'fixed', 4_490, null, 'Netflix', DEFAULT_BASE_CURRENCY, {
+      plan: plans.netflix,
+      due: day(3),
+      unpaid: i === months - 1,
+    })
+    add(day(12), 'expense', 'subscriptions', 'fixed', 2_990, adam.id, 'Spotify', DEFAULT_BASE_CURRENCY, { plan: plans.spotify, due: day(12) })
 
     for (let n = int(8, 11); n > 0; n--) {
       add(anyDay(), 'expense', 'food.groceries', 'variable', round(int(6_000, 28_000), 10), null, pick(['Lidl', 'Aldi', 'Spar', 'ринок', '', '']))
@@ -176,9 +291,24 @@ export function generateFakeData(options: FakeOptions): FakeData {
     for (let n = int(1, 2); n > 0; n--) {
       add(anyDay(), 'expense', 'pets.petfood', 'variable', round(int(7_000, 15_000), 10), pick([cat.id, dog.id]))
     }
-    if (i % 6 === 2) add(anyDay(), 'expense', 'pets.vet', 'periodic', round(int(22_000, 40_000), 100), pick([cat.id, dog.id]), 'щеплення')
-    if (month === 3) add(day(14), 'expense', 'car.insurance', 'periodic', 118_000, null, 'КАСКО на рік')
-    if (month === 4 || month === 10) add(anyDay(), 'expense', 'car.service', 'periodic', round(int(45_000, 90_000), 100), adam.id, 'ТО')
+    if (i % 6 === 2) {
+      add(anyDay(), 'expense', 'pets.vet', 'periodic', round(int(22_000, 40_000), 100), pick([cat.id, dog.id]), 'щеплення', DEFAULT_BASE_CURRENCY, {
+        plan: plans.vet,
+        due: day(20),
+      })
+    }
+    if (month === 3) {
+      add(day(14), 'expense', 'car.insurance', 'periodic', 118_000, null, 'КАСКО на рік', DEFAULT_BASE_CURRENCY, {
+        plan: plans.insurance,
+        due: day(14),
+      })
+    }
+    if (month === 4 || month === 10) {
+      add(anyDay(), 'expense', 'car.service', 'periodic', round(int(45_000, 90_000), 100), adam.id, 'ТО', DEFAULT_BASE_CURRENCY, {
+        plan: plans.service,
+        due: day(15),
+      })
+    }
 
     for (let n = int(0, 2); n > 0; n--) {
       add(anyDay(), 'expense', 'health', 'variable', round(int(3_000, 18_000), 10), pick([adam.id, eve.id, marko.id]), pick(['аптека', 'лікар', '']))
@@ -220,8 +350,51 @@ export function generateFakeData(options: FakeOptions): FakeData {
   }
   check(addDays(today, -2), -(int(30, 90) * 100 + 33), adam.id, 'готівка')
 
+  /* ---------- Винятки плану й ліміти ---------- */
+  const occurrences: Occurrence[] = []
+  const recently = planStamp(`${addDays(today, -1)}T19:00:00.000Z`)
+  /** Виняток лише для разу, що ще попереду: минулі рази вже сплачено записами. */
+  const except = (item: PlanItem, dueDate: IsoDate, patch: Partial<Pick<Occurrence, 'date' | 'skipped' | 'amount'>>) => {
+    if (shiftWeekend(dueDate, item.schedule.weekendShift) <= today) return
+    occurrences.push(
+      createRecord<Occurrence>(
+        { planItemId: item.id, dueDate, date: null, skipped: false, amount: null, ...patch },
+        recently,
+        occurrenceId(item.id, dueDate),
+      ),
+    )
+  }
+  const last = months - 1
+  except(plans.utilities, dayIn(last, 15), { date: dayIn(last, 18) })
+  except(plans.telecom, dayIn(last, 20), { amount: 16_990 })
+  except(plans.spotify, dayIn(last + 1, 12), { skipped: true })
+
+  const limit = (presetKey: string, amounts: AmountRule[]) => {
+    const categoryId = presetId(`expense.${presetKey}`)
+    return createRecord<Budget>({ categoryId, amounts }, planStamp(setupTime), budgetId(categoryId))
+  }
+  const budgets = [
+    limit('food', [
+      { fromMonth: firstMonth, amount: 200_000 },
+      { fromMonth: raiseMonth, amount: 215_000 },
+    ]),
+    limit('car.fuel', [{ fromMonth: firstMonth, amount: 60_000 }]),
+    limit('leisure', [{ fromMonth: firstMonth, amount: 60_000 }]),
+    limit('clothes', [{ fromMonth: firstMonth, amount: 50_000 }]),
+  ]
+
   return {
-    tables: { members, categories, transactions, rates, balanceChecks, household: [household] },
+    tables: {
+      members,
+      categories,
+      transactions,
+      planItems: Object.values(plans),
+      occurrences,
+      budgets,
+      rates,
+      balanceChecks,
+      household: [household],
+    },
     meId: adam.id,
   }
 }
