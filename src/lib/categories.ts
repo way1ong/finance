@@ -79,6 +79,12 @@ export const CATEGORY_PRESETS: readonly Preset[] = [
  */
 export const SEED_REV = 'seed-1'
 
+/**
+ * Час створення початкових типів. Їх створює застосунок, а не людина, тому автора немає,
+ * а час сталий: на всіх телефонах ці записи однакові до останнього поля.
+ */
+export const SEED_TIME = '2026-01-01T00:00:00.000Z'
+
 export const presetId = (presetKey: string) => `preset.${presetKey}`
 
 /** Усі ключі початкових типів: `expense.food`, `expense.food.groceries`, … */
@@ -89,9 +95,9 @@ export function presetKeys(): string[] {
   ])
 }
 
-/** Початкові типи для нової бази. */
-export function seedCategories(stamp: Stamp): Category[] {
-  const seedStamp: Stamp = { ...stamp, rev: () => SEED_REV }
+/** Початкові типи для нової бази: однакові на кожному телефоні. */
+export function seedCategories(): Category[] {
+  const seedStamp: Stamp = { by: null, now: SEED_TIME, rev: () => SEED_REV }
   const out: Category[] = []
   const counters: Record<Kind, number> = { expense: 0, income: 0 }
   for (const preset of CATEGORY_PRESETS) {

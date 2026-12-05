@@ -1,0 +1,780 @@
+import { describe, expect, it } from 'vitest'
+import { seedCategories } from './categories'
+import { prepareRestore } from './exchange'
+import { generateFakeData } from './fakeData'
+import {
+  GROUP_CHOICES,
+  MERGE_GROUPS,
+  acceptAll,
+  applyMerge,
+  choiceOf,
+  classify,
+  differingFields,
+  planMerge,
+  resolveChoices,
+  undecided,
+  type AnyRecord,
+  type MergeChoice,
+  type MergeChoices,
+  type MergeItem,
+  type MergePlan,
+} from './merge'
+import {
+  HOUSEHOLD_ID,
+  TABLE_NAMES,
+  emptyTables,
+  type BalanceCheck,
+  type Category,
+  type Household,
+  type Member,
+  type Tables,
+  type Transaction,
+} from './model'
+import { FIRST_MONTH } from './month'
+import { createRecord, deleteRecord, updateRecord, type Stamp } from './record'
+
+let counter = 0
+/** Позначка правки з передбачуваними `id` та `rev`. */
+const stamp = (by: string | null = 'adam', now = '2026-12-05T10:00:00.000Z'): Stamp => ({
+  by,
+  now,
+  uid: () => `id-${++counter}`,
+  rev: () => `rev-${++counter}`,
+})
+
+const sync = (id: string, rev: string, baseRev: string | null) => ({
+  id,
+  rev,
+  baseRev,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+  createdBy: 'adam',
+  updatedBy: 'adam',
+  deleted: false,
+})
+
+const tx = (id: string, rev: string, baseRev: string | null, over: Partial<Transaction> = {}): Transaction => ({
+  ...sync(id, rev, baseRev),
+  date: '2026-12-01',
+  kind: 'expense',
+  amount: 1000,
+  currency: 'HUF',
+  baseAmount: 1000,
+  categoryId: 'preset.expense.food',
+  rhythm: 'variable',
+  memberId: null,
+  note: '',
+  planItemId: null,
+  dueDate: null,
+  ...over,
+})
+
+const member = (id: string, rev: string, baseRev: string | null, over: Partial<Member> = {}): Member => ({
+  ...sync(id, rev, baseRev),
+  name: id,
+  kind: 'adult',
+  emoji: '🧑',
+  color: '#0f766e',
+  archived: false,
+  ...over,
+})
+
+const category = (id: string, rev: string, baseRev: string | null, over: Partial<Category> = {}): Category => ({
+  ...sync(id, rev, baseRev),
+  name: id,
+  presetKey: null,
+  emoji: '📦',
+  parentId: null,
+  kind: 'expense',
+  defaultRhythm: 'variable',
+  defaultMemberId: null,
+  order: 10,
+  archived: false,
+  ...over,
+})
+
+const household = (rev: string, baseRev: string | null, over: Partial<Household> = {}): Household => ({
+  ...sync(HOUSEHOLD_ID, rev, baseRev),
+  baseCurrency: 'HUF',
+  currencies: ['HUF'],
+  openingBalance: 0,
+  openingDate: null,
+  monthStarts: [{ fromMonth: FIRST_MONTH, day: 1 }],
+  reserveFund: [],
+  ...over,
+})
+
+const check = (id: string, rev: string, baseRev: string | null, over: Partial<BalanceCheck> = {}): BalanceCheck => ({
+  ...sync(id, rev, baseRev),
+  date: '2026-12-03',
+  amount: 500_000,
+  note: '',
+  ...over,
+})
+
+const tables = (over: Partial<Tables> = {}): Tables => ({ ...emptyTables(), ...over })
+const withTx = (...list: Transaction[]) => tables({ transactions: list })
+
+const only = (plan: MergePlan): MergeItem => {
+  expect(plan.items).toHaveLength(1)
+  return plan.items[0]!
+}
+
+const pick = (plan: MergePlan, choose: (item: MergeItem) => MergeChoice | undefined): Record<string, MergeChoice> => {
+  const out: Record<string, MergeChoice> = {}
+  for (const item of plan.items) {
+    const choice = choose(item)
+    if (choice) out[item.key] = choice
+  }
+  return out
+}
+
+const byId = <T extends { id: string }>(rows: readonly T[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1))
+
+/** Дані без `baseRev`: він у кожного телефона свій, а все інше після обміну має збігатися. */
+const content = (data: Tables) => {
+  const out: Record<string, unknown[]> = {}
+  for (const name of TABLE_NAMES) out[name] = byId<AnyRecord>(data[name]).map(({ baseRev: _base, ...rest }) => rest)
+  return out
+}
+
+describe('таблиця правил', () => {
+  it('1: локального запису немає', () => {
+    expect(classify(undefined, { rev: 'a1', baseRev: null })).toEqual({ rule: 1, action: 'add' })
+  })
+
+  it('2: rev у файлі й локально однакові', () => {
+    expect(classify({ rev: 'a1', baseRev: null }, { rev: 'a1', baseRev: 'a1' })).toEqual({ rule: 2, action: 'same' })
+  })
+
+  it('3: локальний rev дорівнює локальному baseRev — у мене без змін', () => {
+    expect(classify({ rev: 'v', baseRev: 'v' }, { rev: 'a1', baseRev: 'v' })).toEqual({ rule: 3, action: 'theirs' })
+  })
+
+  it('4: baseRev із файлу дорівнює локальному rev — зміна зроблена поверх моєї версії', () => {
+    expect(classify({ rev: 'a1', baseRev: null }, { rev: 'b1', baseRev: 'a1' })).toEqual({ rule: 4, action: 'theirs' })
+  })
+
+  it('5: локальний baseRev дорівнює rev із файлу — моя версія новіша', () => {
+    expect(classify({ rev: 'a2', baseRev: 'a1' }, { rev: 'a1', baseRev: 'v' })).toEqual({ rule: 5, action: 'mine' })
+  })
+
+  it('6: у файлі rev дорівнює baseRev — на іншому телефоні запис не змінювали', () => {
+    expect(classify({ rev: 'a2', baseRev: null }, { rev: 'a1', baseRev: 'a1' })).toEqual({ rule: 6, action: 'mine' })
+  })
+
+  it('7: усе інше — запис змінили обоє', () => {
+    expect(classify({ rev: 'a1', baseRev: 'v' }, { rev: 'b1', baseRev: 'v' })).toEqual({ rule: 7, action: 'conflict' })
+    expect(classify({ rev: 'a1', baseRev: null }, { rev: 'b1', baseRev: null })).toEqual({ rule: 7, action: 'conflict' })
+  })
+
+  it('спрацьовує перше правило згори', () => {
+    // І в мене без змін, і на іншому телефоні без змін: версії різні, тож береться версія з файлу.
+    expect(classify({ rev: 'v1', baseRev: 'v1' }, { rev: 'v2', baseRev: 'v2' }).rule).toBe(3)
+    // Правило 4 раніше за 5.
+    expect(classify({ rev: 'a', baseRev: 'b' }, { rev: 'b', baseRev: 'a' }).rule).toBe(4)
+    // Однакова версія важить більше за будь-які baseRev.
+    expect(classify({ rev: 'a', baseRev: 'a' }, { rev: 'a', baseRev: null }).rule).toBe(2)
+  })
+})
+
+describe('групи на екрані імпорту', () => {
+  it('правило 1: новий запис — «Нові», за замовчуванням прийняти', () => {
+    const plan = planMerge(withTx(), withTx(tx('t1', 'a1', null)))
+    const item = only(plan)
+    expect(item).toMatchObject({ table: 'transactions', group: 'new', rule: 1, local: null, defaultChoice: 'accept' })
+    expect(plan.counts).toEqual({ new: 1, changed: 0, deleted: 0, conflict: 0, duplicate: 0 })
+  })
+
+  it('правило 1: видалений запис, якого в мене немає, зберігається без показу', () => {
+    const plan = planMerge(withTx(), withTx(tx('t1', 'a2', 'a1', { deleted: true })))
+    expect(plan.items).toEqual([])
+    expect(plan.silent).toEqual([{ table: 'transactions', record: tx('t1', 'a2', 'a2', { deleted: true }) }])
+  })
+
+  it('правило 2: однакова версія не показується, локальний baseRev стає рівним rev', () => {
+    const plan = planMerge(withTx(tx('t1', 'a1', null)), withTx(tx('t1', 'a1', 'a1')))
+    expect(plan.items).toEqual([])
+    expect(plan.silent).toEqual([{ table: 'transactions', record: tx('t1', 'a1', 'a1') }])
+    // Коли baseRev уже такий, зберігати нічого.
+    expect(planMerge(withTx(tx('t1', 'a1', 'a1')), withTx(tx('t1', 'a1', null))).silent).toEqual([])
+  })
+
+  it('правило 3: у мене без змін — «Змінені на іншому телефоні», прийняти', () => {
+    const plan = planMerge(withTx(tx('t1', 'v', 'v')), withTx(tx('t1', 'a1', 'v', { amount: 1500, baseAmount: 1500 })))
+    const item = only(plan)
+    expect(item).toMatchObject({ group: 'changed', rule: 3, defaultChoice: 'accept' })
+    expect(item.diff.sort()).toEqual(['amount', 'baseAmount'])
+  })
+
+  it('правило 4: зміна поверх моєї версії — «Змінені на іншому телефоні», прийняти', () => {
+    const plan = planMerge(withTx(tx('t1', 'a1', null)), withTx(tx('t1', 'b1', 'a1', { note: 'ринок' })))
+    expect(only(plan)).toMatchObject({ group: 'changed', rule: 4, defaultChoice: 'accept', diff: ['note'] })
+  })
+
+  it('правило 5: моя версія новіша — не показується й нічого не змінює', () => {
+    const plan = planMerge(withTx(tx('t1', 'a2', 'a1', { note: 'моє' })), withTx(tx('t1', 'a1', 'v')))
+    expect(plan.items).toEqual([])
+    expect(plan.silent).toEqual([])
+  })
+
+  it('правило 6: на іншому телефоні без змін — не показується, спільна версія запам\'ятовується', () => {
+    const mine = tx('t1', 'a2', null, { note: 'виправив після експорту' })
+    const plan = planMerge(withTx(mine), withTx(tx('t1', 'a1', 'a1')))
+    expect(plan.items).toEqual([])
+    expect(plan.silent).toEqual([{ table: 'transactions', record: { ...mine, baseRev: 'a1' } }])
+  })
+
+  it('правило 7: запис змінили обоє — «Конфлікти», вибір обов\'язковий, видно обидві версії', () => {
+    const mine = tx('t1', 'a1', 'v', { amount: 1200, baseAmount: 1200 })
+    const theirs = tx('t1', 'b1', 'v', { note: 'з іншого телефона', updatedBy: 'eve' })
+    const plan = planMerge(withTx(mine), withTx(theirs))
+    const item = only(plan)
+    expect(item).toMatchObject({ group: 'conflict', rule: 7, defaultChoice: null })
+    expect(item.local).toEqual(mine)
+    expect(item.incoming).toEqual(theirs)
+    expect(item.diff.sort()).toEqual(['amount', 'baseAmount', 'note'])
+    expect(undecided(plan, {})).toEqual([item])
+    expect(undecided(plan, { [item.key]: 'skip' })).toEqual([])
+  })
+
+  it('версія з файлу видалена — «Видалені», чекає підтвердження', () => {
+    const plan = planMerge(withTx(tx('t1', 'v', 'v')), withTx(tx('t1', 'a1', 'v', { deleted: true })))
+    const item = only(plan)
+    expect(item).toMatchObject({ group: 'deleted', rule: 3, defaultChoice: null, diff: ['deleted'] })
+    expect(undecided(plan, {})).toHaveLength(1)
+  })
+
+  it('видалено на іншому телефоні, а в мене змінено — конфлікт', () => {
+    const plan = planMerge(withTx(tx('t1', 'a1', 'v', { note: 'моє' })), withTx(tx('t1', 'b1', 'v', { deleted: true })))
+    expect(only(plan)).toMatchObject({ group: 'conflict', rule: 7 })
+  })
+
+  it('у мене видалено, а на іншому телефоні повернуто поверх мого видалення — «Змінені»', () => {
+    const plan = planMerge(withTx(tx('t1', 'a1', 'v', { deleted: true })), withTx(tx('t1', 'b1', 'a1')))
+    expect(only(plan)).toMatchObject({ group: 'changed', rule: 4, diff: ['deleted'] })
+  })
+
+  it('обидва видалили або зробили однакову правку — не показується, береться версія з файлу', () => {
+    const bothDeleted = planMerge(
+      withTx(tx('t1', 'a1', 'v', { deleted: true, note: 'моє' })),
+      withTx(tx('t1', 'b1', 'v', { deleted: true })),
+    )
+    expect(bothDeleted.items).toEqual([])
+    expect(bothDeleted.silent).toEqual([{ table: 'transactions', record: tx('t1', 'b1', 'b1', { deleted: true }) }])
+
+    const sameEdit = planMerge(withTx(tx('t1', 'a1', 'v', { note: 'кава' })), withTx(tx('t1', 'b1', 'v', { note: 'кава' })))
+    expect(sameEdit.items).toEqual([])
+    expect(sameEdit.silent).toEqual([{ table: 'transactions', record: tx('t1', 'b1', 'b1', { note: 'кава' }) }])
+  })
+
+  it('записів, яких немає у файлі, злиття не чіпає', () => {
+    const local = withTx(tx('mine', 'm1', null), tx('t1', 'a1', 'a1'))
+    const result = applyMerge(local, withTx(tx('t1', 'a1', 'a1')), {}, stamp())
+    expect(result.tables).toEqual(local)
+    expect(result.puts).toEqual(emptyTables())
+    expect(result.changed).toBe(false)
+  })
+
+  it('порядок показу: налаштування й довідники, далі записи — найновіші зверху', () => {
+    const incoming = tables({
+      household: [household('h2', 'h1', { openingBalance: 5 })],
+      members: [member('eve', 'm1', null)],
+      categories: [category('c1', 'c1', null)],
+      balanceChecks: [check('k1', 'k1', null)],
+      transactions: [tx('old', 'o1', null, { date: '2026-11-20' }), tx('new', 'n1', null, { date: '2026-12-04' })],
+    })
+    const plan = planMerge(tables({ household: [household('h1', 'h1')] }), incoming)
+    expect(plan.items.map((i) => `${i.table}/${i.incoming.id}`)).toEqual([
+      'household/household',
+      'members/eve',
+      'categories/c1',
+      'balanceChecks/k1',
+      'transactions/new',
+      'transactions/old',
+    ])
+  })
+
+  it('кожна група має свій набір варіантів', () => {
+    for (const group of MERGE_GROUPS) expect(GROUP_CHOICES[group]).toContain('skip')
+    expect(GROUP_CHOICES.new).not.toContain('keep')
+  })
+})
+
+describe('відмінні поля', () => {
+  it('службові поля не рахуються, вкладені значення порівнюються за вмістом', () => {
+    const a = household('h1', null, { reserveFund: [{ fromMonth: '2026-01', amount: 100 }] })
+    const b = { ...household('h2', 'h1', { reserveFund: [{ fromMonth: '2026-01', amount: 100 }] }), updatedAt: 'T2', updatedBy: 'eve' }
+    expect(differingFields(a, b)).toEqual([])
+    expect(differingFields(a, { ...b, reserveFund: [{ fromMonth: '2026-01', amount: 200 }], openingDate: '2026-12-01' }).sort()).toEqual([
+      'openingDate',
+      'reserveFund',
+    ])
+  })
+})
+
+describe('наслідки вибору', () => {
+  const mine = tx('t1', 'a1', 'v', { amount: 1200, baseAmount: 1200 })
+  const theirs = tx('t1', 'b1', 'v', { note: 'з іншого телефона', updatedBy: 'eve' })
+  const key = only(planMerge(withTx(mine), withTx(theirs))).key
+
+  it('«Прийняти»: локальний запис стає копією запису з файлу, baseRev дорівнює rev із файлу', () => {
+    const result = applyMerge(withTx(mine), withTx(theirs), { [key]: 'accept' }, stamp())
+    expect(result.tables.transactions).toEqual([{ ...theirs, baseRev: 'b1' }])
+    expect(result.puts.transactions).toEqual([{ ...theirs, baseRev: 'b1' }])
+    expect(result).toMatchObject({ accepted: 1, kept: 0, skipped: 0, changed: true, outgoing: 0 })
+  })
+
+  it('«Лишити мою»: новий rev, baseRev дорівнює rev із файлу, вміст мій; на другому телефоні це звичайна зміна', () => {
+    const result = applyMerge(withTx(mine), withTx(theirs), { [key]: 'keep' }, stamp('adam', '2026-12-06T09:00:00.000Z'))
+    const kept = result.tables.transactions[0]!
+    expect(kept).toEqual({ ...mine, rev: kept.rev, baseRev: 'b1' })
+    expect(kept.rev).not.toBe('a1')
+    expect(result).toMatchObject({ accepted: 0, kept: 1, changed: true, outgoing: 1 })
+    // Другий телефон: правило 4 — зміна поверх його версії, без конфлікту.
+    expect(only(planMerge(withTx(theirs), result.tables))).toMatchObject({ group: 'changed', rule: 4, defaultChoice: 'accept' })
+  })
+
+  it('«Пропустити»: запис не змінюється й з\'являється знову при наступному імпорті', () => {
+    const result = applyMerge(withTx(mine), withTx(theirs), { [key]: 'skip' }, stamp())
+    expect(result.tables.transactions).toEqual([mine])
+    expect(result).toMatchObject({ skipped: 1, changed: false })
+    expect(only(planMerge(result.tables, withTx(theirs))).group).toBe('conflict')
+  })
+
+  it('без вибору береться вибір за замовчуванням, а де його немає — запис пропускається', () => {
+    const local = withTx(mine, tx('t2', 'v2', 'v2'))
+    const incoming = withTx(theirs, tx('t2', 'b2', 'v2', { note: 'змінено' }), tx('t3', 'b3', null))
+    const result = applyMerge(local, incoming, {}, stamp())
+    expect(byId(result.tables.transactions).map((t) => t.rev)).toEqual(['a1', 'b2', 'b3'])
+    expect(result).toMatchObject({ accepted: 2, skipped: 1 })
+  })
+
+  it('вибір діє лише на ті версії, які бачив користувач', () => {
+    // Доки екран був відкритий, запис у мене змінився: старий вибір «Прийняти» вже не про нього.
+    const changedSince = withTx({ ...mine, rev: 'a2', note: 'щойно виправив' })
+    const result = applyMerge(changedSince, withTx(theirs), { [key]: 'accept' }, stamp())
+    expect(result.tables).toEqual(changedSince)
+    expect(result.skipped).toBe(1)
+  })
+
+  it('невідомий для групи вибір не застосовується', () => {
+    const plan = planMerge(withTx(), withTx(tx('t1', 'a1', null)))
+    expect(choiceOf(only(plan), { [only(plan).key]: 'keep' })).toBe('accept')
+  })
+
+  it('«Прийняти все» діє на нові, змінені й видалені, але не на конфлікти й дублі', () => {
+    const local = withTx(mine, tx('t2', 'v2', 'v2'), tx('t4', 'v4', 'v4'), tx('twin', 'w1', null, { amount: 777, baseAmount: 777 }))
+    const incoming = withTx(
+      theirs,
+      tx('t2', 'b2', 'v2', { note: 'змінено' }),
+      tx('t3', 'b3', null),
+      tx('t4', 'b4', 'v4', { deleted: true }),
+      tx('dup', 'd1', null, { amount: 777, baseAmount: 777 }),
+    )
+    const plan = planMerge(local, incoming)
+    expect(plan.counts).toEqual({ new: 1, changed: 1, deleted: 1, conflict: 1, duplicate: 1 })
+    const choices = acceptAll(plan, { 'чужий ключ': 'skip' })
+    expect(undecided(plan, choices).map((i) => i.group).sort()).toEqual(['conflict', 'duplicate'])
+    expect(Object.values(choices).filter((c) => c === 'accept')).toHaveLength(3)
+    expect(choices['чужий ключ']).toBe('skip')
+  })
+
+  it('нова база береться з правилом за замовчуванням: файл іншого телефона приймається цілком', () => {
+    const fake = generateFakeData({ today: '2026-12-05', months: 2 })
+    const empty = tables({ household: [] })
+    const plan = planMerge(empty, fake.tables)
+    expect(undecided(plan, {})).toEqual([])
+    const result = applyMerge(empty, fake.tables, {}, stamp())
+    expect(content(result.tables)).toEqual(content(fake.tables))
+    expect(result.outgoing).toBe(0)
+  })
+})
+
+describe('можливі дублі', () => {
+  const coffee = { date: '2026-12-04', amount: 1800, baseAmount: 1800, categoryId: 'preset.expense.food.cafe' } as const
+
+  it('новий запис, що збігається з моїм за датою, сумою, валютою, видом і типом', () => {
+    const mine = tx('mine', 'm1', null, { ...coffee, note: 'кава' })
+    const theirs = tx('theirs', 't1', null, { ...coffee, memberId: 'eve', createdBy: 'eve' })
+    const item = only(planMerge(withTx(mine), withTx(theirs)))
+    expect(item).toMatchObject({ group: 'duplicate', defaultChoice: null, local: null, twin: mine })
+  })
+
+  it('інша дата, сума, валюта, вид чи тип — не дубль', () => {
+    const mine = tx('mine', 'm1', null, coffee)
+    for (const over of [
+      { date: '2026-12-03' },
+      { amount: 1900 },
+      { currency: 'EUR' },
+      { kind: 'income' },
+      { categoryId: 'preset.expense.food' },
+    ] as Partial<Transaction>[]) {
+      expect(only(planMerge(withTx(mine), withTx(tx('theirs', 't1', null, { ...coffee, ...over })))).group).toBe('new')
+    }
+  })
+
+  it('мій запис, про який другий телефон уже знає, парою не стає: дві однакові покупки — не дубль', () => {
+    const first = tx('first', 'f1', 'f1', coffee)
+    const plan = planMerge(withTx(first), withTx(first, tx('second', 's1', null, coffee)))
+    expect(only(plan).group).toBe('new')
+  })
+
+  it('видалений мій запис парою не стає', () => {
+    const plan = planMerge(withTx(tx('mine', 'm1', null, { ...coffee, deleted: true })), withTx(tx('theirs', 't1', null, coffee)))
+    expect(only(plan).group).toBe('new')
+  })
+
+  it('пари складаються один до одного: дві покупки у файлі проти однієї моєї — один можливий дубль', () => {
+    const plan = planMerge(
+      withTx(tx('mine', 'm1', null, coffee)),
+      withTx(
+        tx('a', 'a1', null, { ...coffee, createdAt: '2026-12-04T09:00:00.000Z' }),
+        tx('b', 'b1', null, { ...coffee, createdAt: '2026-12-04T15:00:00.000Z' }),
+      ),
+    )
+    expect(plan.counts).toMatchObject({ duplicate: 1, new: 1 })
+    expect(plan.items.find((i) => i.group === 'duplicate')!.incoming.id).toBe('a')
+  })
+
+  it('«Лишити обидві»: запис із файлу приймається як новий', () => {
+    const local = withTx(tx('mine', 'm1', null, coffee))
+    const incoming = withTx(tx('theirs', 't1', null, coffee))
+    const result = applyMerge(local, incoming, pick(planMerge(local, incoming), () => 'accept'), stamp())
+    expect(byId(result.tables.transactions).map((t) => [t.id, t.deleted, t.baseRev])).toEqual([
+      ['mine', false, null],
+      ['theirs', false, 't1'],
+    ])
+    expect(result.accepted).toBe(1)
+  })
+
+  it('«Це дубль»: запис із файлу зберігається видаленим і йде на другий телефон як видалення, а мій — як новий', () => {
+    const mine = tx('mine', 'm1', null, coffee)
+    const theirs = tx('theirs', 't1', null, { ...coffee, createdBy: 'eve', updatedBy: 'eve' })
+    const local = withTx(mine)
+    const incoming = withTx(theirs)
+    const now = '2026-12-06T08:00:00.000Z'
+    const result = applyMerge(local, incoming, pick(planMerge(local, incoming), () => 'keep'), stamp('adam', now))
+    const saved = result.tables.transactions.find((t) => t.id === 'theirs')!
+    expect(saved).toMatchObject({ deleted: true, baseRev: 't1', updatedBy: 'adam', updatedAt: now, createdBy: 'eve' })
+    expect(saved.rev).not.toBe('t1')
+    expect(result).toMatchObject({ duplicates: 1, accepted: 0, changed: true, outgoing: 2 })
+
+    // Другий телефон: його запис видалено (чекає підтвердження), мій приходить новим, а не дублем.
+    const back = planMerge(incoming, result.tables)
+    expect(back.items.map((i) => [i.incoming.id, i.group]).sort()).toEqual([
+      ['mine', 'new'],
+      ['theirs', 'deleted'],
+    ])
+    const settled = applyMerge(incoming, result.tables, acceptAll(back), stamp('eve'))
+    expect(content(settled.tables)).toEqual(content(result.tables))
+    expect(settled.outgoing).toBe(0)
+  })
+
+  it('«Пропустити»: нічого не зберігається, пара з\'явиться знову', () => {
+    const local = withTx(tx('mine', 'm1', null, coffee))
+    const incoming = withTx(tx('theirs', 't1', null, coffee))
+    const result = applyMerge(local, incoming, pick(planMerge(local, incoming), () => 'skip'), stamp())
+    expect(result.tables).toEqual(local)
+    expect(only(planMerge(result.tables, incoming)).group).toBe('duplicate')
+  })
+})
+
+describe('цілісність після злиття', () => {
+  it('новий тип і персонаж, на які посилається прийнятий запис, приймаються разом із ним', () => {
+    const incoming = tables({
+      members: [member('eve', 'm1', null), member('unused', 'm2', null)],
+      categories: [category('parent', 'c1', null), category('child', 'c2', null, { parentId: 'parent', defaultMemberId: 'eve' })],
+      transactions: [tx('t1', 'a1', null, { categoryId: 'child', createdBy: 'eve', updatedBy: 'eve' })],
+    })
+    const plan = planMerge(tables(), incoming)
+    const choices = pick(plan, (item) => (item.table === 'transactions' ? 'accept' : 'skip'))
+    const result = applyMerge(tables(), incoming, choices, stamp())
+    expect(result.tables.categories.map((c) => c.id).sort()).toEqual(['child', 'parent'])
+    expect(result.tables.members.map((m) => m.id)).toEqual(['eve'])
+    expect(result).toMatchObject({ accepted: 4, skipped: 1 })
+  })
+
+  it('екран бачить те саме, що буде застосовано: потрібний тип прийнято, хоч його й пропустили', () => {
+    const incoming = tables({
+      members: [member('eve', 'm1', null), member('unused', 'm2', null)],
+      categories: [category('parent', 'c1', null), category('child', 'c2', null, { parentId: 'parent' })],
+      transactions: [tx('t1', 'a1', null, { categoryId: 'child', memberId: 'eve' }), tx('t2', 'a2', null)],
+    })
+    const local = tables({ transactions: [tx('mine', 'x2', 'x1')] })
+    const plan = planMerge(local, { ...incoming, transactions: [...incoming.transactions, tx('mine', 'y2', 'x1', { amount: 2000 })] })
+    const key = (id: string) => plan.items.find((item) => item.incoming.id === id)!.key
+    const choices = { [key('parent')]: 'skip', [key('child')]: 'skip', [key('eve')]: 'skip', [key('unused')]: 'skip', [key('t2')]: 'skip' } as const
+
+    const decided = resolveChoices(plan, choices)
+    expect(decided.size).toBe(plan.items.length)
+    // t1 лишився з вибором за замовчуванням і тягне за собою тип, його батька й персонажа.
+    expect(decided.get(key('t1'))).toBe('accept')
+    expect(decided.get(key('child'))).toBe('accept')
+    expect(decided.get(key('parent'))).toBe('accept')
+    expect(decided.get(key('eve'))).toBe('accept')
+    expect(decided.get(key('unused'))).toBe('skip')
+    expect(decided.get(key('t2'))).toBe('skip')
+    // Конфлікт без вибору пропускається.
+    expect(decided.get(key('mine'))).toBe('skip')
+
+    // Якщо пропустити й сам запис, тип уже нікому не потрібен.
+    const none = resolveChoices(plan, { ...choices, [key('t1')]: 'skip' })
+    expect([...none.values()].every((choice) => choice === 'skip')).toBe(true)
+  })
+
+  it('прийняте видалення типу, яким у мене вже є запис, стає архівом; другий телефон отримує це як зміну', () => {
+    const type = category('loans', 'c0', 'c0')
+    const local = tables({ categories: [type], transactions: [tx('mine', 'm1', null, { categoryId: 'loans' })] })
+    const theirs = tables({ categories: [{ ...type, rev: 'a1', deleted: true }] })
+    const plan = planMerge(local, theirs)
+    expect(only(plan).group).toBe('deleted')
+    const result = applyMerge(local, theirs, acceptAll(plan), stamp('adam', '2026-12-06T08:00:00.000Z'))
+    const saved = result.tables.categories[0]!
+    expect(saved).toMatchObject({ deleted: false, archived: true, baseRev: 'a1', updatedBy: 'adam' })
+    expect(result.revived).toBe(1)
+
+    const back = planMerge(theirs, result.tables)
+    expect(back.items.map((i) => [i.table, i.group])).toEqual([
+      ['categories', 'changed'],
+      ['transactions', 'new'],
+    ])
+    expect(content(applyMerge(theirs, result.tables, {}, stamp('eve')).tables)).toEqual(content(result.tables))
+  })
+
+  it('тип, який я видалив, повертається в архів, коли з файлу приходить запис із ним', () => {
+    const local = tables({ categories: [category('loans', 'a1', 'c0', { deleted: true })] })
+    const theirs = tables({
+      categories: [category('loans', 'c0', 'c0')],
+      transactions: [tx('t1', 'b1', null, { categoryId: 'loans' })],
+    })
+    const result = applyMerge(local, theirs, {}, stamp())
+    expect(result.tables.categories[0]).toMatchObject({ deleted: false, archived: true })
+    expect(result.revived).toBe(1)
+  })
+
+  it('батьківський тип і персонаж із записами теж повертаються; без записів лишаються видаленими', () => {
+    const local = tables({
+      members: [member('eve', 'm0', 'm0'), member('guest', 'g0', 'g0')],
+      categories: [category('parent', 'p0', 'p0'), category('child', 'k0', 'k0', { parentId: 'parent' })],
+      transactions: [tx('mine', 'm1', null, { categoryId: 'child', memberId: 'eve' })],
+    })
+    const theirs = tables({
+      members: [member('eve', 'm1', 'm0', { deleted: true }), member('guest', 'g1', 'g0', { deleted: true })],
+      categories: [
+        category('parent', 'p1', 'p0', { deleted: true }),
+        category('child', 'k1', 'k0', { parentId: 'parent', deleted: true }),
+      ],
+    })
+    const result = applyMerge(local, theirs, acceptAll(planMerge(local, theirs)), stamp())
+    const state = (rows: readonly { id: string; deleted: boolean; archived: boolean }[]) =>
+      Object.fromEntries(rows.map((r) => [r.id, r.deleted ? 'deleted' : r.archived ? 'archived' : 'alive']))
+    expect(state(result.tables.categories)).toEqual({ parent: 'archived', child: 'archived' })
+    expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
+    expect(result.revived).toBe(3)
+  })
+
+  it('інша базова валюта: злити не можна', () => {
+    const local = tables({ household: [household('h1', null)] })
+    const theirs = tables({ household: [household('h2', null, { baseCurrency: 'EUR', currencies: ['EUR'] })] })
+    expect(planMerge(local, theirs)).toMatchObject({ blocked: 'base-currency', items: [] })
+    expect(() => applyMerge(local, theirs, {}, stamp())).toThrow(/base-currency/)
+  })
+})
+
+describe('обмін між двома телефонами', () => {
+  /** Телефон: база й «хто я». Файл обміну — знімок бази. */
+  interface Phone {
+    data: Tables
+    me: string
+  }
+  const send = (phone: Phone): Tables => structuredClone(phone.data)
+  const receive = (phone: Phone, file: Tables, choose: (plan: MergePlan) => MergeChoices = (plan) => acceptAll(plan)) => {
+    const plan = planMerge(phone.data, file)
+    const result = applyMerge(phone.data, file, choose(plan), stamp(phone.me, '2026-12-06T12:00:00.000Z'))
+    phone.data = result.tables
+    return { plan, result }
+  }
+  const edit = (phone: Phone, id: string, patch: Partial<Transaction>) => {
+    phone.data = {
+      ...phone.data,
+      transactions: phone.data.transactions.map((t) => (t.id === id ? updateRecord(t, patch, stamp(phone.me)) : t)),
+    }
+  }
+  const remove = (phone: Phone, id: string) => {
+    phone.data = {
+      ...phone.data,
+      transactions: phone.data.transactions.map((t) => (t.id === id ? deleteRecord(t, stamp(phone.me)) : t)),
+    }
+  }
+  const addTx = (phone: Phone, over: Partial<Transaction>): string => {
+    const record = createRecord<Transaction>(
+      {
+        date: '2026-12-05',
+        kind: 'expense',
+        amount: 4200,
+        currency: 'HUF',
+        baseAmount: 4200,
+        categoryId: 'preset.expense.food.groceries',
+        rhythm: 'variable',
+        memberId: null,
+        note: '',
+        planItemId: null,
+        dueDate: null,
+        ...over,
+      },
+      stamp(phone.me),
+    )
+    phone.data = { ...phone.data, transactions: [...phone.data.transactions, record] }
+    return record.id
+  }
+
+  /** А веде облік; Б приєднався, відновивши файл А. */
+  function pair(): { a: Phone; b: Phone; ids: string[] } {
+    const fake = generateFakeData({ today: '2026-12-05', months: 2 })
+    const eve = fake.tables.members.find((m) => m.name === 'Єва')!.id
+    const a: Phone = { data: fake.tables, me: fake.meId }
+    const b: Phone = { data: prepareRestore(structuredClone(fake.tables)), me: eve }
+    return { a, b, ids: fake.tables.transactions.map((t) => t.id) }
+  }
+
+  it('А→Б→А дає однакові дані: нові, змінені, видалені, конфлікт і дубль', () => {
+    const { a, b, ids } = pair()
+    const [both, gone, onlyB] = ids as [string, string, string]
+
+    edit(a, both, { note: 'А: ринок' })
+    remove(a, gone)
+    const fromA = addTx(a, { note: 'нове з А' })
+    const sameOnA = addTx(a, { amount: 990, baseAmount: 990, note: 'хліб' })
+
+    edit(b, both, { amount: 55_500, baseAmount: 55_500 })
+    edit(b, onlyB, { note: 'Б: уточнено' })
+    const fromB = addTx(b, { amount: 7300, baseAmount: 7300, note: 'нове з Б' })
+    const sameOnB = addTx(b, { amount: 990, baseAmount: 990, note: 'хліб, каса 2' })
+
+    // Крок 1: А експортує, Б імпортує.
+    const first = receive(b, send(a), (plan) => {
+      expect(plan.counts).toEqual({ new: 1, changed: 0, deleted: 1, conflict: 1, duplicate: 1 })
+      return { ...acceptAll(plan), ...pick(plan, (i) => (i.group === 'conflict' || i.group === 'duplicate' ? 'keep' : undefined)) }
+    })
+    expect(first.result).toMatchObject({ accepted: 2, kept: 1, duplicates: 1, skipped: 0 })
+    expect(first.result.outgoing).toBeGreaterThan(0)
+
+    // Крок 2: Б експортує, А імпортує.
+    const second = receive(a, send(b))
+    expect(second.plan.counts).toEqual({ new: 2, changed: 2, deleted: 1, conflict: 0, duplicate: 0 })
+    expect(second.result).toMatchObject({ skipped: 0, outgoing: 0 })
+
+    expect(content(a.data)).toEqual(content(b.data))
+    const final = Object.fromEntries(a.data.transactions.map((t) => [t.id, t]))
+    expect(final[both]).toMatchObject({ amount: 55_500, deleted: false })
+    expect(final[gone]!.deleted).toBe(true)
+    expect(final[onlyB]!.note).toBe('Б: уточнено')
+    expect(final[fromA]!.deleted).toBe(false)
+    expect(final[fromB]!.deleted).toBe(false)
+    expect(final[sameOnA]!.deleted).toBe(true)
+    expect(final[sameOnB]!.deleted).toBe(false)
+
+    // Далі обмінюватися нема чим — у жоден бік.
+    expect(planMerge(b.data, send(a)).items).toEqual([])
+    expect(planMerge(a.data, send(b)).items).toEqual([])
+  })
+
+  it('після повного обміну всі записи А мають baseRev, рівний rev', () => {
+    const { a, b } = pair()
+    receive(b, send(a))
+    receive(a, send(b))
+    for (const name of TABLE_NAMES) for (const record of a.data[name]) expect(record.baseRev, `${name}/${record.id}`).toBe(record.rev)
+  })
+
+  it('без хибного конфлікту: А виправив запис після експорту, а Б його не чіпав', () => {
+    const { a, b, ids } = pair()
+    const id = ids[0]!
+    receive(b, send(a))
+    edit(a, id, { note: 'виправлено після експорту' })
+    // Файл Б несе стару версію запису, але Б її не змінював: у А нічого не показується.
+    const back = receive(a, send(b))
+    expect(back.plan.items).toEqual([])
+    expect(a.data.transactions.find((t) => t.id === id)!.note).toBe('виправлено після експорту')
+    // Наступний файл А доносить правку до Б як звичайну зміну.
+    const next = receive(b, send(a))
+    expect(next.plan.counts).toMatchObject({ changed: 1, conflict: 0 })
+    expect(content(a.data)).toEqual(content(b.data))
+  })
+
+  it('справжній конфлікт лишається конфліктом, доки його не вирішать; пропуск показує його знову на обох телефонах', () => {
+    const { a, b, ids } = pair()
+    const id = ids[0]!
+    edit(a, id, { note: 'А' })
+    edit(b, id, { note: 'Б' })
+    const skipped = receive(b, send(a), (plan) => pick(plan, () => 'skip'))
+    expect(skipped.plan.counts.conflict).toBe(1)
+    expect(planMerge(b.data, send(a)).counts.conflict).toBe(1)
+    // На А той самий запис — теж конфлікт; «Прийняти» бере версію Б.
+    const resolved = receive(a, send(b), (plan) => pick(plan, (i) => (i.group === 'conflict' ? 'accept' : undefined)))
+    expect(resolved.plan.counts.conflict).toBe(1)
+    receive(b, send(a))
+    expect(content(a.data)).toEqual(content(b.data))
+    expect(a.data.transactions.find((t) => t.id === id)!.note).toBe('Б')
+  })
+
+  it('відхилене видалення повертає запис на телефон, де його видалили', () => {
+    const { a, b, ids } = pair()
+    const id = ids[0]!
+    receive(b, send(a))
+    receive(a, send(b))
+    remove(a, id)
+    const kept = receive(b, send(a), (plan) => pick(plan, (i) => (i.group === 'deleted' ? 'keep' : undefined)))
+    expect(kept.plan.counts.deleted).toBe(1)
+    const back = receive(a, send(b))
+    expect(back.plan.counts).toMatchObject({ changed: 1, conflict: 0 })
+    expect(a.data.transactions.find((t) => t.id === id)!.deleted).toBe(false)
+    expect(content(a.data)).toEqual(content(b.data))
+  })
+
+  it('два телефони почали окремо: початкові типи не подвоюються, налаштування — один конфлікт', () => {
+    const start = (name: string, opening: number): Phone => {
+      const me = `${name}-id`
+      const s = stamp(me, `2026-12-0${opening}T08:00:00.000Z`)
+      return {
+        me,
+        data: tables({
+          members: [createRecord<Member>({ name, kind: 'adult', emoji: '🧑', color: '#0f766e', archived: false }, s, me)],
+          categories: seedCategories(),
+          household: [
+            createRecord<Household>(
+              {
+                baseCurrency: 'HUF',
+                currencies: ['HUF'],
+                openingBalance: opening * 100_000,
+                openingDate: null,
+                monthStarts: [{ fromMonth: FIRST_MONTH, day: 1 }],
+                reserveFund: [],
+              },
+              s,
+              HOUSEHOLD_ID,
+            ),
+          ],
+        }),
+      }
+    }
+    const a = start('Адам', 1)
+    const b = start('Єва', 2)
+    addTx(a, { note: 'з А' })
+    addTx(b, { note: 'з Б', amount: 100, baseAmount: 100 })
+
+    const first = receive(b, send(a), (plan) => {
+      expect(plan.separateStart).toBe(true)
+      expect(plan.counts).toEqual({ new: 2, changed: 0, deleted: 0, conflict: 1, duplicate: 0 })
+      expect(plan.items.find((i) => i.group === 'conflict')!.table).toBe('household')
+      return pick(plan, (i) => (i.group === 'conflict' ? 'accept' : undefined))
+    })
+    expect(first.result.skipped).toBe(0)
+    const second = receive(a, send(b))
+    expect(second.plan.separateStart).toBe(false)
+    expect(second.plan.counts).toEqual({ new: 2, changed: 0, deleted: 0, conflict: 0, duplicate: 0 })
+    expect(content(a.data)).toEqual(content(b.data))
+    expect(a.data.categories).toHaveLength(seedCategories().length)
+    expect(a.data.household[0]!.openingBalance).toBe(100_000)
+  })
+})

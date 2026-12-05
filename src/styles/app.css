@@ -231,7 +231,8 @@ html.has-wallpaper .list-summary,
 html.has-wallpaper .day-net,
 html.has-wallpaper .page-lead,
 html.has-wallpaper .page-body > .form-meta,
-html.has-wallpaper .section-title-row .link {
+html.has-wallpaper .section-title-row .link,
+html.has-wallpaper .import-body .section > .link {
   align-self: flex-start;
   width: fit-content;
   max-width: 100%;
@@ -847,6 +848,23 @@ input[type='date']::-webkit-date-and-time-value {
 
 .form-fields .notice {
   margin: 0;
+}
+
+/* На обоях повідомлення й світла кнопка поза карткою стоять на тій самій напівпрозорій підкладці, що й картки. */
+html.has-wallpaper .page-body > .button-plain,
+html.has-wallpaper .page-body > .section > .button-plain,
+html.has-wallpaper .page-body > .notice {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+
+html.has-wallpaper .page-body > .notice-success {
+  background: linear-gradient(var(--positive-soft), var(--positive-soft)), var(--surface-glass);
+}
+
+html.has-wallpaper .page-body > .notice-error {
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--surface-glass);
 }
 
 .form-actions {
@@ -1699,4 +1717,261 @@ html.has-wallpaper .form-body {
 .rate-inline-row .input {
   flex: 1;
   text-align: right;
+}
+
+/* ---------- Імпорт ---------- */
+
+.import-body {
+  flex: 1;
+}
+
+.import-file {
+  padding: 12px 16px;
+}
+
+.import-file p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.import-file .import-file-title {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+/* Довге пояснення: значок стоїть біля заголовка, а не посередині тексту. */
+.callout-long {
+  align-items: flex-start;
+}
+
+/* Підсумок: п'ять чисел в один рядок, щоб усе було видно без прокрутки. */
+.merge-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 12px;
+  padding: 12px 6px;
+}
+
+.merge-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+.merge-stat strong {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.merge-stat span {
+  max-width: 100%;
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.merge-stat.zero strong {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Група, де ще треба щось вирішити. */
+.merge-stat.waiting strong {
+  color: var(--warning);
+}
+
+.merge-accept-all {
+  margin-top: 12px;
+}
+
+.merge-hint {
+  margin: 0 4px 8px;
+}
+
+.merge-more {
+  margin-top: 8px;
+}
+
+.merge-item {
+  padding: 12px 16px 14px;
+}
+
+.merge-item + .merge-item {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+/* Запис без рішення: смужка збоку, доки не вибрано. */
+.merge-item.undecided {
+  box-shadow: inset 4px 0 0 var(--warning);
+}
+
+.merge-item.undecided + .merge-item,
+.merge-item + .merge-item.undecided {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+.merge-item + .merge-item.undecided {
+  box-shadow:
+    inset 4px 0 0 var(--warning),
+    inset 0 1px 0 var(--line);
+}
+
+.merge-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* У картці запис видно цілком: примітка переноситься, а не обрізається. */
+.merge-line .tx-title,
+.merge-line .tx-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.merge-caption {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.merge-meta {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.merge-meta + .merge-caption {
+  margin-top: 12px;
+}
+
+/* Дві версії поруч: ліворуч моя, праворуч із файлу. */
+.merge-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 8px;
+  margin-top: 10px;
+}
+
+.merge-diff-head {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.merge-diff-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.merge-diff-label {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.merge-diff-value {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--line);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.merge-diff-value.theirs {
+  background: var(--accent-soft);
+}
+
+.merge-item .segmented {
+  margin-top: 12px;
+}
+
+/* У картці перемикач лишає свою сіру доріжку й на обоях: скляна злилася б із карткою. */
+html.has-wallpaper .merge-item .segmented {
+  background: var(--line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Три варіанти мають уміститися на вузькому екрані, тож довгий підпис переноситься. */
+.merge-item .segmented button {
+  min-width: 0;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.merge-new.skipped .tx-emoji,
+.merge-new.skipped .tx-main,
+.merge-new.skipped .tx-amount {
+  opacity: 0.4;
+}
+
+.merge-new:disabled {
+  cursor: default;
+}
+
+.merge-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  color: var(--accent-text);
+}
+
+.merge-new[aria-pressed='true'] .merge-check {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  vertical-align: -4px;
+}
+
+.import-status {
+  margin: 0;
+  font-size: 0.85rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.import-status.waiting {
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.import-body .link {
+  margin: 8px 4px 0;
+  text-align: left;
+}
+
+.import-body .link:disabled {
+  opacity: 0.45;
 }

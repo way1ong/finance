@@ -1,25 +1,30 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DB_VERSION, FinanceDb, db, getLocal, setLocal } from '../db/db'
+import { DB_VERSION, FinanceDb, db, getLocal, setLocal, type LocalSetting, type Snapshot } from '../db/db'
 import { balanceOn, unrecorded } from '../lib/balance'
 import { SEED_REV, presetKeys } from '../lib/categories'
 import { isoOf } from '../lib/date'
 import { FORMAT_VERSION, buildLegacyExport, parseExport } from '../lib/exchange'
 import { generateFakeData } from '../lib/fakeData'
+import { sortMembers } from '../lib/members'
+import { acceptAll, type MergeChoice, type MergePlan } from '../lib/merge'
 import { HOUSEHOLD_ID, TABLE_NAMES, type Tables } from '../lib/model'
 import { setMonthStart } from '../lib/month'
 import { reserveFor, setReserveFund } from '../lib/reserve'
 import {
   MAX_IMPORT_BYTES,
+  MergeBlockedError,
   checkImport,
   checkImportFile,
   getSnapshotTime,
   hasData,
+  mergeFromFile,
   prepareExport,
+  previewImport,
   readTables,
   restoreFromFile,
-  undoRestore,
+  undoLastImport,
 } from './exchange'
 import { checkMigration } from './migration'
 import { chooseMe, createMe, startFresh, type FreshStart } from './onboarding'
@@ -84,6 +89,16 @@ async function wipe() {
 beforeEach(wipe)
 
 describe('перший запуск', () => {
+  it('персонажі стоять у списках так, як їх вводили, і я перший', async () => {
+    const names = ['Борис', 'Анна', 'Дарина', 'Віктор', 'Ганна']
+    await startFresh({
+      ...fresh,
+      me: { ...fresh.me, name: 'Яна' },
+      others: names.map((name) => ({ name, kind: 'adult' as const, emoji: '🧑', color: '#2563eb' })),
+    })
+    expect(sortMembers(await db.members.toArray()).map((m) => m.name)).toEqual(['Яна', ...names])
+  })
+
   it('створює мене, сім\'ю, налаштування й початкові типи', async () => {
     expect(await hasData()).toBe(false)
     await startFresh(fresh)
@@ -544,28 +559,85 @@ describe('експорт і відновлення', () => {
     if (!check.ok) return
     await restoreFromFile(check.file)
 
+    const sort = (rows: readonly { id: string; rev: string }[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1))
     const after = await readTables()
-    for (const name of TABLE_NAMES) {
-      const sort = (rows: readonly { id: string; rev: string }[]) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1))
-      expect(sort(after[name])).toEqual(sort(before[name]).map((r) => ({ ...r, baseRev: r.rev })))
-    }
+    for (const name of TABLE_NAMES) expect(sort(after[name])).toEqual(sort(before[name]))
     // Порожня база: знімка немає, «хто я» ще не вибрано — телефон спитає.
     expect(await getSnapshotTime()).toBeNull()
     expect(await getLocal('memberId')).toBeUndefined()
     expect(await getLocal('importHistory')).toEqual({ 'device-a': prepared.exportedAt })
+
+    // Інший учасник, ніж автор файлу: це другий телефон, усі записи прийнято з файлу.
+    await createMe({ name: 'Єва', kind: 'adult', emoji: '👩', color: '#db2777' })
+    const settled = await readTables()
+    for (const name of TABLE_NAMES) {
+      const known = sort(settled[name]).filter((r) => before[name].some((b) => b.id === r.id))
+      expect(known).toEqual(sort(before[name]).map((r) => ({ ...r, baseRev: r.rev })))
+    }
   })
 
-  it('старіший файл із того самого телефона відхиляється', async () => {
+  it('новий телефон: вибір «хто я» вирішує, чия це була копія', async () => {
+    const fake = await phoneA()
+    // Запис, який А змінив після останнього обміну: спільною лишається стара версія.
+    const edited = fake.tables.transactions[0]!
+    await db.transactions.put({ ...edited, baseRev: edited.rev })
+    await saveTransaction({ ...expense(), date: edited.date, amount: edited.amount + 1, currency: 'HUF', categoryId: edited.categoryId }, edited.id)
+    const prepared = await prepareExport('0.4.0')
+    const check = checkImport(prepared.text)
+    if (!check.ok) throw new Error('expected ok')
+    const inFile = check.file.tables.transactions.find((t) => t.id === edited.id)!
+    expect(inFile.baseRev).toBe(edited.rev)
+    expect(inFile.rev).not.toBe(edited.rev)
+    const eve = fake.tables.members.find((m) => m.name === 'Єва')!.id
+
+    // Другий телефон: файл чужий, усі записи прийнято — baseRev дорівнює rev.
+    await wipe()
+    await setLocal('deviceId', 'device-b')
+    await restoreFromFile(check.file)
+    expect(await getLocal('restoredFrom')).toBe(fake.meId)
+    expect((await db.transactions.get(edited.id))!.baseRev).toBe(edited.rev)
+    await chooseMe(eve)
+    expect(await getLocal('restoredFrom')).toBeUndefined()
+    for (const name of TABLE_NAMES) for (const r of (await readTables())[name]) expect(r.baseRev, `${name}/${r.id}`).toBe(r.rev)
+
+    // Той самий учасник на новому телефоні: це власна копія, baseRev лишаються як у файлі.
+    await wipe()
+    await setLocal('deviceId', 'device-a-new')
+    await restoreFromFile(check.file)
+    await chooseMe(fake.meId)
+    expect(await getLocal('restoredFrom')).toBeUndefined()
+    expect(await readTables()).toEqual(check.file.tables)
+
+    // «Мене немає в списку» — теж другий телефон.
+    await wipe()
+    await restoreFromFile(check.file)
+    const me = await createMe({ name: 'Гість', kind: 'adult', emoji: '🧑', color: '#2563eb' })
+    expect(await getLocal('restoredFrom')).toBeUndefined()
+    expect((await db.transactions.get(edited.id))!.baseRev).toBe(inFile.rev)
+    expect((await db.members.get(me))!.baseRev).toBeNull()
+  })
+
+  it('старіший файл із того самого телефона не зливається, але відновити з нього можна', async () => {
     await phoneA()
     const older = await prepareExport('0.2.0')
     await new Promise((r) => setTimeout(r, 5))
     const newer = await prepareExport('0.2.0')
     await wipe()
-    const first = await checkImport(newer.text)
-    if (!first.ok) throw new Error('expected ok')
+    await setLocal('deviceId', 'device-b')
+    const first = checkImport(newer.text)
+    const stale = checkImport(older.text)
+    if (!first.ok || !stale.ok) throw new Error('expected ok')
     await restoreFromFile(first.file)
-    expect(await checkImport(older.text)).toEqual({ ok: false, reason: 'stale', lastImportedAt: newer.exportedAt })
-    expect((await checkImport(newer.text)).ok).toBe(true)
+    await createMe({ name: 'Єва', kind: 'adult', emoji: '👩', color: '#db2777' })
+
+    expect(await previewImport(stale.file)).toMatchObject({ mode: 'stale', plan: null, lastImportedAt: newer.exportedAt })
+    await expect(mergeFromFile(stale.file, {})).rejects.toBeInstanceOf(MergeBlockedError)
+    // Той самий файл можна імпортувати ще раз: він не старіший за себе.
+    expect((await previewImport(first.file)).mode).toBe('merge')
+
+    await restoreFromFile(stale.file)
+    expect(await getLocal('importHistory')).toEqual({ 'device-a': older.exportedAt })
+    expect((await previewImport(first.file)).mode).toBe('merge')
   })
 
   it('відновлення поверх наявних даних робить знімок і скасовується', async () => {
@@ -585,23 +657,38 @@ describe('експорт і відновлення', () => {
     expect(await getLocal('memberId')).toBeUndefined()
     expect(await getSnapshotTime()).not.toBeNull()
 
-    expect(await undoRestore()).toBe(true)
+    expect(await undoLastImport()).toBe(true)
     expect(await readTables()).toEqual(before)
     expect(await getLocal('memberId')).toBe(meId)
     expect(await getLocal('importHistory')).toEqual({})
     expect(await getSnapshotTime()).toBeNull()
-    expect(await undoRestore()).toBe(false)
+    expect(await undoLastImport()).toBe(false)
   })
 
-  it('«хто я» зберігається, якщо такий персонаж є у файлі (власна копія)', async () => {
+  it('власна копія: «хто я» лишається, записи повертаються такими, як у файлі', async () => {
     const fake = await phoneA()
     const prepared = await prepareExport('0.2.0')
+    const before = await readTables()
     await saveTransaction(expense({ note: 'після копії' }))
     const check = await checkImport(prepared.text)
     if (!check.ok) throw new Error('expected ok')
+    expect(await previewImport(check.file)).toMatchObject({ mode: 'own', plan: null })
+    await expect(mergeFromFile(check.file, {})).rejects.toBeInstanceOf(MergeBlockedError)
     await restoreFromFile(check.file)
     expect(await getLocal('memberId')).toBe(fake.meId)
     expect((await db.transactions.toArray()).some((t) => t.note === 'після копії')).toBe(false)
+    // baseRev не чіпається: другий телефон цих версій міг і не бачити.
+    expect(await readTables()).toEqual(before)
+    expect(before.transactions.every((t) => t.baseRev === null)).toBe(true)
+  })
+
+  it('власну копію впізнає й за учасником: після перевстановлення телефон має новий deviceId', async () => {
+    await phoneA()
+    const prepared = await prepareExport('0.2.0')
+    const check = await checkImport(prepared.text)
+    if (!check.ok) throw new Error('expected ok')
+    await setLocal('deviceId', 'device-a-reinstalled')
+    expect((await previewImport(check.file)).mode).toBe('own')
   })
 
   it('файл формату 1 відновлюється: звірок і резервного фонду в ньому ще немає', async () => {
@@ -679,6 +766,241 @@ describe('експорт і відновлення', () => {
   it('файл, який телефон не дав прочитати, дає окрему помилку', async () => {
     const broken = { size: 10, text: () => Promise.reject(new Error('gone')) } as unknown as Blob
     expect(await checkImportFile(broken)).toEqual({ ok: false, reason: 'unreadable' })
+  })
+})
+
+describe('злиття', () => {
+  /** Усе, що лежить на одному телефоні. */
+  interface PhoneState {
+    tables: Tables
+    local: LocalSetting[]
+    snapshots: Snapshot[]
+  }
+  const save = async (): Promise<PhoneState> => ({
+    tables: await readTables(),
+    local: await db.local.toArray(),
+    snapshots: await db.snapshots.toArray(),
+  })
+  /** Перемикає тест на інший телефон. */
+  const load = async (state: PhoneState) => {
+    await wipe()
+    for (const name of TABLE_NAMES) {
+      await (db[name] as { bulkPut: (rows: unknown[]) => Promise<unknown> }).bulkPut(state.tables[name])
+    }
+    await db.local.bulkPut(state.local)
+    await db.snapshots.bulkPut(state.snapshots)
+  }
+  /** Файл обміну з телефона, на якому зараз тест. */
+  const exportFile = async () => {
+    const check = checkImport((await prepareExport('0.4.0')).text)
+    if (!check.ok) throw new Error('expected ok')
+    return check.file
+  }
+  const choose = (plan: MergePlan | null, pick: (group: string) => MergeChoice | undefined) => {
+    const out: Record<string, MergeChoice> = {}
+    for (const item of plan?.items ?? []) {
+      const choice = pick(item.group)
+      if (choice) out[item.key] = choice
+    }
+    return out
+  }
+  const content = (data: Tables) =>
+    Object.fromEntries(
+      TABLE_NAMES.map((name) => [
+        name,
+        [...data[name]].sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ baseRev: _base, ...rest }) => rest),
+      ]),
+    )
+
+  /** А веде облік; Б приєднується, відновивши файл А й вибравши себе. Повертає стан обох телефонів. */
+  async function twoPhones() {
+    const fake = generateFakeData({ today: '2026-12-05', months: 2 })
+    for (const name of TABLE_NAMES) {
+      await (db[name] as { bulkPut: (rows: unknown[]) => Promise<unknown> }).bulkPut(fake.tables[name])
+    }
+    await setLocal('memberId', fake.meId)
+    await setLocal('deviceId', 'device-a')
+    const file = await exportFile()
+    const a = await save()
+
+    await wipe()
+    await setLocal('deviceId', 'device-b')
+    await restoreFromFile(file)
+    await chooseMe(fake.tables.members.find((m) => m.name === 'Єва')!.id)
+    const b = await save()
+    return { a, b, ids: fake.tables.transactions.map((t) => t.id) }
+  }
+
+  it('обмін А→Б→А дає однакові дані на обох телефонах', async () => {
+    const phones = await twoPhones()
+    const [both, gone, onlyB] = phones.ids as [string, string, string]
+    const input = async (id: string) => {
+      const t = (await db.transactions.get(id))!
+      return { date: t.date, kind: t.kind, amount: t.amount, currency: t.currency, categoryId: t.categoryId, rhythm: t.rhythm, memberId: t.memberId, note: t.note }
+    }
+
+    await load(phones.a)
+    await saveTransaction({ ...(await input(both)), note: 'А: ринок' }, both)
+    await deleteTransaction(gone)
+    const fromA = await saveTransaction(expense({ note: 'нове з А', amount: 4_200 }))
+    const sameOnA = await saveTransaction(expense({ note: 'хліб', amount: 990 }))
+    await saveBalanceCheck({ amount: 700_000, note: 'звірка на А' })
+    const fileA = await exportFile()
+    phones.a = await save()
+
+    await load(phones.b)
+    await saveTransaction({ ...(await input(both)), amount: 55_500 }, both)
+    await saveTransaction({ ...(await input(onlyB)), note: 'Б: уточнено' }, onlyB)
+    const fromB = await saveTransaction(expense({ note: 'нове з Б', amount: 7_300 }))
+    const sameOnB = await saveTransaction(expense({ note: 'хліб, каса 2', amount: 990 }))
+
+    // Крок 1: Б імпортує файл А. Конфлікт — лишаю версію Б; однакова покупка — дубль.
+    const preview = await previewImport(fileA)
+    expect(preview.mode).toBe('merge')
+    expect(preview.plan!.counts).toEqual({ new: 2, changed: 0, deleted: 1, conflict: 1, duplicate: 1 })
+    const first = await mergeFromFile(fileA, {
+      ...acceptAll(preview.plan!),
+      ...choose(preview.plan, (group) => (group === 'conflict' || group === 'duplicate' ? 'keep' : undefined)),
+    })
+    expect(first).toMatchObject({ accepted: 3, kept: 1, duplicates: 1, skipped: 0 })
+    expect(first.outgoing).toBeGreaterThan(0)
+    expect(await getLocal('importHistory')).toMatchObject({ 'device-a': fileA.exportedAt })
+    const fileB = await exportFile()
+    phones.b = await save()
+
+    // Крок 2: А імпортує файл Б.
+    await load(phones.a)
+    const back = await previewImport(fileB)
+    expect(back.plan!.counts).toEqual({ new: 2, changed: 2, deleted: 1, conflict: 0, duplicate: 0 })
+    const second = await mergeFromFile(fileB, acceptAll(back.plan!))
+    expect(second).toMatchObject({ skipped: 0, outgoing: 0 })
+    phones.a = await save()
+
+    expect(content(phones.a.tables)).toEqual(content(phones.b.tables))
+    const final = Object.fromEntries(phones.a.tables.transactions.map((t) => [t.id, t]))
+    expect(final[both]).toMatchObject({ amount: 55_500, deleted: false })
+    expect(final[gone]!.deleted).toBe(true)
+    expect(final[onlyB]!.note).toBe('Б: уточнено')
+    expect(final[fromA]!.deleted).toBe(false)
+    expect(final[fromB]!.deleted).toBe(false)
+    expect(final[sameOnA]!.deleted).toBe(true)
+    expect(final[sameOnB]!.deleted).toBe(false)
+    expect(phones.a.tables.balanceChecks.some((c) => c.note === 'звірка на А')).toBe(true)
+    // Залишок на обох телефонах рахується з однакових даних.
+    const balance = (state: PhoneState) =>
+      balanceOn(state.tables.household[0]!, state.tables.transactions.filter((t) => !t.deleted), state.tables.balanceChecks.filter((c) => !c.deleted), '2026-12-31')
+    expect(balance(phones.a)).toBe(balance(phones.b))
+
+    // Далі обмінюватися нема чим у жоден бік.
+    expect((await previewImport(fileB)).plan!.items).toEqual([])
+    const fileA2 = await exportFile()
+    await load(phones.b)
+    expect((await previewImport(fileA2)).plan!.items).toEqual([])
+  })
+
+  it('конфлікт показує обидві версії; вибір зберігається одним записом у базу', async () => {
+    const phones = await twoPhones()
+    const id = phones.ids[0]!
+    await load(phones.a)
+    const t = (await db.transactions.get(id))!
+    const same = { date: t.date, kind: t.kind, amount: t.amount, currency: t.currency, categoryId: t.categoryId, rhythm: t.rhythm, memberId: t.memberId }
+    await saveTransaction({ ...same, note: 'версія А' }, id)
+    const fileA = await exportFile()
+
+    await load(phones.b)
+    await saveTransaction({ ...same, note: 'версія Б' }, id)
+    const preview = await previewImport(fileA)
+    const [item] = preview.plan!.items
+    expect(preview.plan!.items).toHaveLength(1)
+    expect(item).toMatchObject({ group: 'conflict', defaultChoice: null, diff: ['note'] })
+    expect((item!.local as { note: string }).note).toBe('версія Б')
+    expect((item!.incoming as { note: string }).note).toBe('версія А')
+
+    // Без вибору конфлікт пропускається: запис не змінюється, знімок не робиться.
+    expect(await mergeFromFile(fileA, {})).toMatchObject({ accepted: 0, kept: 0, skipped: 1 })
+    expect((await db.transactions.get(id))!.note).toBe('версія Б')
+    expect(await getSnapshotTime()).toBeNull()
+
+    expect(await mergeFromFile(fileA, { [item!.key]: 'accept' })).toMatchObject({ accepted: 1, skipped: 0, outgoing: 0 })
+    const merged = (await db.transactions.get(id))!
+    expect(merged.note).toBe('версія А')
+    expect(merged.baseRev).toBe(merged.rev)
+    expect(await getSnapshotTime()).not.toBeNull()
+  })
+
+  it('останній імпорт скасовується: дані, історія обмінів і «хто я» повертаються', async () => {
+    const phones = await twoPhones()
+    await load(phones.a)
+    await saveTransaction(expense({ note: 'нове з А' }))
+    const fileA = await exportFile()
+
+    await load(phones.b)
+    const mine = await saveTransaction(expense({ note: 'нове з Б', amount: 300 }))
+    const before = await save()
+    const preview = await previewImport(fileA)
+    await mergeFromFile(fileA, acceptAll(preview.plan!))
+    expect((await db.transactions.toArray()).some((t) => t.note === 'нове з А')).toBe(true)
+    expect(await getLocal('importHistory')).not.toEqual(before.local.find((l) => l.key === 'importHistory')!.value)
+
+    expect(await undoLastImport()).toBe(true)
+    expect(await readTables()).toEqual(before.tables)
+    expect(await getLocal('importHistory')).toEqual(before.local.find((l) => l.key === 'importHistory')!.value)
+    expect(await getLocal('memberId')).toBe(before.local.find((l) => l.key === 'memberId')!.value)
+    expect(await db.transactions.get(mine)).toBeDefined()
+    expect(await undoLastImport()).toBe(false)
+    // Скасований імпорт можна повторити: файл не став «старішим».
+    expect((await previewImport(fileA)).plan!.counts.new).toBe(1)
+  })
+
+  it('імпорт без видимих змін не стирає знімок попереднього імпорту', async () => {
+    const phones = await twoPhones()
+    await load(phones.a)
+    await saveTransaction(expense({ note: 'нове з А' }))
+    const fileA = await exportFile()
+    await load(phones.b)
+    await mergeFromFile(fileA, acceptAll((await previewImport(fileA)).plan!))
+    const taken = await getSnapshotTime()
+    await new Promise((r) => setTimeout(r, 5))
+    // Той самий файл удруге: усе вже однакове.
+    const again = await previewImport(fileA)
+    expect(again.plan!.items).toEqual([])
+    expect(await mergeFromFile(fileA, {})).toEqual({ accepted: 0, kept: 0, duplicates: 0, skipped: 0, outgoing: 0 })
+    expect(await getSnapshotTime()).toBe(taken)
+  })
+
+  it('записи з файлу, що не проходять перевірку, у базу не потрапляють, і нічого не змінюється', async () => {
+    const phones = await twoPhones()
+    await load(phones.a)
+    await saveTransaction(expense({ note: 'нове з А' }))
+    const fileA = await exportFile()
+    await load(phones.b)
+    const before = await save()
+    const broken = { ...fileA, tables: { ...fileA.tables, transactions: fileA.tables.transactions.map((t) => (t.note === 'нове з А' ? { ...t, amount: -5 } : t)) } }
+    await expect(mergeFromFile(broken, acceptAll((await previewImport(broken)).plan!))).rejects.toThrow()
+    expect(await readTables()).toEqual(before.tables)
+    expect(await getSnapshotTime()).toBeNull()
+    expect(await getLocal('importHistory')).toEqual(before.local.find((l) => l.key === 'importHistory')!.value)
+  })
+
+  it('інша базова валюта: файл не зливається', async () => {
+    const phones = await twoPhones()
+    await load(phones.a)
+    const fileA = await exportFile()
+    await load(phones.b)
+    const euro = { ...fileA, tables: { ...fileA.tables, household: fileA.tables.household.map((h) => ({ ...h, baseCurrency: 'EUR', rev: 'other' })) } }
+    expect(await previewImport(euro)).toMatchObject({ mode: 'currency', plan: null })
+    await expect(mergeFromFile(euro, {})).rejects.toMatchObject({ mode: 'currency' })
+  })
+
+  it('перед злиттям видно, скільки записів на телефоні й у файлі', async () => {
+    const phones = await twoPhones()
+    await load(phones.a)
+    await saveTransaction(expense({ note: 'нове з А' }))
+    const fileA = await exportFile()
+    await load(phones.b)
+    const preview = await previewImport(fileA)
+    expect(preview.inFile.transactions).toBe(preview.onPhone.transactions + 1)
+    expect(preview.inFile.members).toBe(preview.onPhone.members)
   })
 })
 

@@ -285,7 +285,31 @@ export function rememberImport(header: Pick<ExportHeader, 'deviceId' | 'exported
 }
 
 /**
- * Записи для відновлення в порожню базу: кожен приймається як копія запису з файлу,
+ * Історія після повного відновлення: база тепер дорівнює цьому файлу, тож для його телефона
+ * запам'ятовується саме його час, навіть якщо раніше імпортували новіший файл.
+ */
+export function rememberRestore(header: Pick<ExportHeader, 'deviceId' | 'exportedAt'>, history: ImportHistory): ImportHistory {
+  return { ...history, [header.deviceId]: header.exportedAt }
+}
+
+/**
+ * Чи файл — власна резервна копія: його створив цей самий телефон або цей самий учасник
+ * (після перевстановлення застосунку телефон має новий `deviceId`, а учасник той самий).
+ * Власну копію не зливають, а відновлюють повністю, і її `baseRev` лишаються як є:
+ * вони описують, що з цього телефона вже бачив другий.
+ */
+export function isOwnFile(
+  header: Pick<ExportHeader, 'deviceId' | 'memberId'>,
+  phone: { deviceId: string | null; memberId: string | null },
+): boolean {
+  return (
+    (phone.deviceId !== null && header.deviceId === phone.deviceId) ||
+    (header.memberId !== null && header.memberId === phone.memberId)
+  )
+}
+
+/**
+ * Записи для відновлення з файлу іншого телефона: кожен приймається як копія запису з файлу,
  * тож `baseRev` стає рівним `rev` (правило «Прийняти» з таблиці злиття).
  */
 export function prepareRestore(data: Tables): Tables {

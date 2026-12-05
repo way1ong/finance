@@ -5,6 +5,7 @@ import { HOUSEHOLD_ID, type Household, type Member } from '../lib/model'
 import { FIRST_MONTH } from '../lib/month'
 import { createRecord, type Stamp } from '../lib/record'
 import { setReserveFund } from '../lib/reserve'
+import { SETTLE_SCOPE, settleRestore } from './exchange'
 import { checked, type MemberInput } from './store'
 
 /** Перший запуск: «хто я», сім'я й тварини, спільні налаштування, початкові типи. */
@@ -22,13 +23,25 @@ export interface FreshStart {
 }
 
 export async function startFresh(input: FreshStart): Promise<void> {
-  const now = new Date().toISOString()
+  const started = Date.now()
   const meId = crypto.randomUUID()
-  const stamp: Stamp = { by: meId, now }
-  const member = (data: MemberInput, id?: string) =>
-    checked('members', createRecord<Member>({ ...data, name: data.name.trim(), archived: false }, stamp, id))
+  const stamp: Stamp = { by: meId, now: new Date(started).toISOString() }
+  // Списки показують персонажів за часом створення: кожен наступний на мілісекунду пізніший,
+  // тож порядок лишається таким, як їх вводили, і я стою першим.
+  const member = (data: MemberInput, index: number, id?: string) =>
+    checked(
+      'members',
+      createRecord<Member>(
+        { ...data, name: data.name.trim(), archived: false },
+        { by: meId, now: new Date(started + index).toISOString() },
+        id,
+      ),
+    )
 
-  const members = [member(input.me, meId), ...input.others.filter((m) => m.name.trim()).map((m) => member(m))]
+  const members = [
+    member(input.me, 0, meId),
+    ...input.others.filter((m) => m.name.trim()).map((m, i) => member(m, i + 1)),
+  ]
   const household = checked(
     'household',
     createRecord<Household>(
@@ -49,15 +62,21 @@ export async function startFresh(input: FreshStart): Promise<void> {
   await db.transaction('rw', db.members, db.categories, db.household, db.local, async () => {
     if ((await db.household.count()) > 0) throw new Error('already set up')
     await db.members.bulkPut(members)
-    await db.categories.bulkPut(seedCategories(stamp).map((c) => checked('categories', c)))
+    await db.categories.bulkPut(seedCategories().map((c) => checked('categories', c)))
     await db.household.put(household)
     await setLocal('memberId', meId)
   })
 }
 
-/** Вибір «хто я» серед наявних персонажів (після відновлення з файлу). */
+/**
+ * Вибір «хто я» серед наявних персонажів: після відновлення з файлу або в «Ще → Облік».
+ * Після відновлення на новому телефоні вибір ще й вирішує, чия це була копія (`settleRestore`).
+ */
 export async function chooseMe(memberId: string): Promise<void> {
-  await setLocal('memberId', memberId)
+  await db.transaction('rw', SETTLE_SCOPE, async () => {
+    await settleRestore(memberId)
+    await setLocal('memberId', memberId)
+  })
 }
 
 /** Новий персонаж «я» в уже наявній базі: другий телефон після відновлення з файлу. */
@@ -65,7 +84,8 @@ export async function createMe(input: MemberInput): Promise<string> {
   const id = crypto.randomUUID()
   const stamp: Stamp = { by: id, now: new Date().toISOString() }
   const record = checked('members', createRecord<Member>({ ...input, name: input.name.trim(), archived: false }, stamp, id))
-  await db.transaction('rw', db.members, db.local, async () => {
+  await db.transaction('rw', SETTLE_SCOPE, async () => {
+    await settleRestore(id)
     await db.members.put(record)
     await setLocal('memberId', id)
   })

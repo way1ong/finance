@@ -11,6 +11,7 @@ import { BalanceCheckScreen } from './screens/BalanceCheck'
 import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
 import { ExchangeScreen } from './screens/Exchange'
 import { HouseholdScreen } from './screens/Household'
+import { ImportScreen } from './screens/Import'
 import { InstallScreen } from './screens/Install'
 import { LanguageScreen } from './screens/Language'
 import { MemberFormScreen, MembersScreen } from './screens/Members'
@@ -52,7 +53,7 @@ function moreScreen({ rest, query }: Route): ReactNode {
     case 'household':
       return item === 'check' ? <BalanceCheckScreen id={sub} /> : <HouseholdScreen />
     case 'exchange':
-      return <ExchangeScreen />
+      return item === 'import' ? <ImportScreen /> : <ExchangeScreen />
     default:
       return <More />
   }
@@ -65,6 +66,7 @@ function Shell() {
 
   let screen: ReactNode
   // Форма запису займає весь екран: нижні вкладки поступаються місцем клавіатурі суми.
+  // Імпорт теж: унизу стоїть «Застосувати», а вкладки не відводять від незавершеного вибору.
   let fullScreen = false
   switch (route.tab) {
     case 'overview':
@@ -86,6 +88,7 @@ function Shell() {
       break
     case 'more':
       screen = moreScreen(route)
+      fullScreen = item === 'exchange' && route.rest[1] === 'import'
       break
   }
 

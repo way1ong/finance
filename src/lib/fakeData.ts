@@ -84,7 +84,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
   const adults = [adam.id, eve.id]
 
   /* ---------- Типи, налаштування, курси ---------- */
-  const categories = seedCategories(stampAt(adam.id, setupTime))
+  const categories = seedCategories()
   const household = createRecord<Household>(
     {
       baseCurrency: DEFAULT_BASE_CURRENCY,

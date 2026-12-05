@@ -59,6 +59,14 @@ export function deleteRecord<R extends SyncFields>(record: R, stamp: Stamp): R {
   return { ...record, deleted: true, rev: makeRev(stamp), updatedAt: stamp.now, updatedBy: stamp.by }
 }
 
+/**
+ * Нова версія без зміни вмісту: «Лишити мою» при злитті. Хто й коли змінив запис,
+ * лишається як було: вміст той самий, новий лише ідентифікатор версії.
+ */
+export function bumpRev<R extends SyncFields>(record: R, stamp: Stamp): R {
+  return { ...record, rev: makeRev(stamp) }
+}
+
 /** Повернення видаленого запису. */
 export function undeleteRecord<R extends SyncFields>(record: R, stamp: Stamp): R {
   if (!record.deleted) return record

@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { SetupState } from '../app/data'
 import { useI18n } from '../app/i18n'
+import { useLocal } from '../app/queries'
 import { useSettings } from '../app/settings'
 import { useToday } from '../app/today'
 import { Avatar } from '../components/Avatar'
@@ -9,7 +10,7 @@ import { Icon } from '../components/Icon'
 import { ListRow } from '../components/ListRow'
 import { MemberFields } from '../components/MemberFields'
 import { UpdateBanner } from '../components/UpdateBanner'
-import { currencyName, dateTime } from '../lib/format'
+import { currencyName } from '../lib/format'
 import { LANGUAGES } from '../lib/language'
 import { defaultEmoji, groupMembers, nextColor } from '../lib/members'
 import type { MemberKind } from '../lib/model'
@@ -94,10 +95,7 @@ function FreshFlow() {
     setBusy(true)
     try {
       const check = await checkImportFile(file)
-      if (!check.ok) {
-        const time = check.reason === 'stale' ? dateTime(check.lastImportedAt, locale) : ''
-        return setError(t(importErrorKey(check), { time }))
-      }
+      if (!check.ok) return setError(t(importErrorKey(check)))
       await restoreFromFile(check.file)
     } catch {
       setError(t('exchange.errorInvalid'))
@@ -327,6 +325,8 @@ function FreshFlow() {
 function WhoStep({ state }: { state: SetupState }) {
   const { t } = useI18n()
   const people = groupMembers(state.members).people
+  // Хто створив файл, з якого відновлено дані: вибрати його — означає, що це власна копія.
+  const fileAuthor = useLocal<string>('restoredFrom')
   const [creating, setCreating] = useState(people.length === 0)
   const [value, setValue] = useState<MemberInput>(() => newMember('adult', state.members))
   const [nameMissing, setNameMissing] = useState(false)
@@ -371,13 +371,18 @@ function WhoStep({ state }: { state: SetupState }) {
             key={member.id}
             leading={<Avatar member={member} />}
             label={member.name}
-            detail={t(`memberKind.${member.kind}`)}
+            detail={
+              member.id === fileAuthor
+                ? `${t(`memberKind.${member.kind}`)} · ${t('onboarding.fileAuthor')}`
+                : t(`memberKind.${member.kind}`)
+            }
             chevron
             onClick={() => void chooseMe(member.id)}
           />
         ))}
         <ListRow icon="plus" label={t('onboarding.notListed')} onClick={() => setCreating(true)} />
       </div>
+      {people.some((member) => member.id === fileAuthor) && <p className="section-hint">{t('onboarding.whoHint')}</p>}
     </>
   )
 }

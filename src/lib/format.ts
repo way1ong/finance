@@ -79,6 +79,20 @@ export function dateTime(timestamp: string, locale: string): string {
   return fmt(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
+/** Те саме коротко, для вузьких колонок: «5 груд., 15:42»; з роком, якщо він не поточний. */
+export function shortDateTime(timestamp: string, locale: string, today?: IsoDate): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+  const withYear = today !== undefined && date.getFullYear() !== parseIso(today).year
+  return fmt(locale, {
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 /** Назва валюти мовою інтерфейсу: «євро», «Hungarian forint». */
 export function currencyName(code: string, locale: string): string {
   try {

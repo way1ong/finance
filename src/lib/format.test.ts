@@ -9,6 +9,7 @@ import {
   monthName,
   monthTitle,
   shortDate,
+  shortDateTime,
   shortDayLabel,
 } from './format'
 
@@ -56,6 +57,13 @@ describe('показ дат', () => {
   it('час події й зіпсована мітка', () => {
     expect(dateTime('2026-12-05T14:42:00.000Z', 'en-GB')).toMatch(/5 Dec 2026/)
     expect(dateTime('сміття', 'en-GB')).toBe('')
+  })
+
+  it('короткий час події: без року, якщо він поточний', () => {
+    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB', '2026-12-31')).toMatch(/^5 Dec, \d\d:\d\d$/)
+    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB', '2027-01-02')).toMatch(/^5 Dec 2026, \d\d:\d\d$/)
+    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB')).toMatch(/^5 Dec, \d\d:\d\d$/)
+    expect(shortDateTime('сміття', 'en-GB', '2026-12-31')).toBe('')
   })
 
   it('назва валюти й курс мовою інтерфейсу', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CATEGORY_PRESETS,
   SEED_REV,
+  SEED_TIME,
   buildTree,
   canBecomeChild,
   categoryLabel,
@@ -40,7 +41,7 @@ const cat = (over: Partial<Category>): Category => ({
 })
 
 describe('початкові типи', () => {
-  const seeded = seedCategories(stamp)
+  const seeded = seedCategories()
 
   it('дає набір зі специфікації: 11 витратних і 3 дохідних верхнього рівня', () => {
     const top = seeded.filter((c) => !c.parentId)
@@ -50,15 +51,18 @@ describe('початкові типи', () => {
     expect(seeded).toHaveLength(presetKeys().length)
   })
 
-  it('має сталі id і версію: два телефони отримують однакові записи', () => {
-    const other = seedCategories({ by: 'someone-else', now: '2027-01-01T00:00:00.000Z' })
-    expect(other.map((c) => [c.id, c.rev])).toEqual(seeded.map((c) => [c.id, c.rev]))
+  it('має сталі id, версію, час і не має автора: два телефони отримують однакові записи', () => {
+    expect(seedCategories()).toEqual(seeded)
     expect(new Set(seeded.map((c) => c.id)).size).toBe(seeded.length)
     for (const c of seeded) {
       expect(c.rev).toBe(SEED_REV)
       expect(c.id).toBe(presetId(c.presetKey!))
       expect(c.name).toBeNull()
       expect(c.baseRev).toBeNull()
+      expect(c.createdAt).toBe(SEED_TIME)
+      expect(c.updatedAt).toBe(SEED_TIME)
+      expect(c.createdBy).toBeNull()
+      expect(c.updatedBy).toBeNull()
     }
   })
 

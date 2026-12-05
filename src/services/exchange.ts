@@ -1,21 +1,26 @@
 import { db, getLocal, setLocal, type Snapshot } from '../db/db'
 import {
   buildExport,
+  countRecords,
   exportFileName,
+  isOwnFile,
   isStale,
   parseExport,
   prepareRestore,
   rememberImport,
+  rememberRestore,
   serializeExport,
   type ExportFile,
   type ImportHistory,
   type ParseFailure,
 } from '../lib/exchange'
-import { TABLE_NAMES, type Tables } from '../lib/model'
+import { applyMerge, mergeBlocker, planMerge, type MergeChoices, type MergePlan } from '../lib/merge'
+import { TABLE_NAMES, type TableName, type Tables } from '../lib/model'
+import { checked } from './store'
 
 /**
- * Обмін файлом. Етап 1: повний експорт і відновлення з файлу (заміна всіх даних).
- * Злиття за правилами з'явиться на етапі 2.
+ * Обмін файлом: повний експорт, злиття файлу другого телефона за правилами `lib/merge.ts`
+ * і повне відновлення з файлу (заміна всіх даних) — для власної резервної копії.
  */
 
 const SYNCED = [db.members, db.categories, db.transactions, db.rates, db.balanceChecks, db.household] as const
@@ -115,8 +120,6 @@ export const MAX_IMPORT_BYTES = 50 * 1024 * 1024
 export type ImportCheck =
   | { ok: true; file: ExportFile }
   | ParseFailure
-  /** Файл старіший за вже імпортований із того самого телефона. */
-  | { ok: false; reason: 'stale'; lastImportedAt: string }
   /** Телефон не дав прочитати файл. */
   | { ok: false; reason: 'unreadable' }
 
@@ -132,15 +135,9 @@ export async function checkImportFile(file: Blob): Promise<ImportCheck> {
   return checkImport(text)
 }
 
-/** Перевіряє вміст файлу імпорту: схема, версія формату, історія обмінів. */
-export async function checkImport(text: string): Promise<ImportCheck> {
-  const parsed = parseExport(text)
-  if (!parsed.ok) return parsed
-  const history = (await getLocal<ImportHistory>('importHistory')) ?? {}
-  if (isStale(parsed.file, history)) {
-    return { ok: false, reason: 'stale', lastImportedAt: history[parsed.file.deviceId]! }
-  }
-  return parsed
+/** Перевіряє вміст файлу імпорту: схема й версія формату. Що з файлом можна зробити, каже `previewImport`. */
+export function checkImport(text: string): ImportCheck {
+  return parseExport(text)
 }
 
 /** Чи є в базі дані, що синхронізуються (тобто чи пройдено перший запуск). */
@@ -148,39 +145,149 @@ export async function hasData(): Promise<boolean> {
   return (await db.household.count()) > 0
 }
 
+/** Що можна зробити з файлом на цьому телефоні. */
+export type ImportMode =
+  /** Файл другого телефона: злиття за правилами. */
+  | 'merge'
+  /** Власна копія цього телефона чи цього учасника: лише повне відновлення. */
+  | 'own'
+  /** Файл старіший за вже імпортований із того самого телефона: злиття повернуло б старі версії записів. */
+  | 'stale'
+  /** У файлі інша базова валюта: суми записів зафіксовані в різних валютах. */
+  | 'currency'
+
+export interface ImportPreview {
+  file: ExportFile
+  mode: ImportMode
+  /** План злиття; є лише в режимі `merge`. */
+  plan: MergePlan | null
+  /** Час файлу, імпортованого раніше з того самого телефона; є в режимі `stale`. */
+  lastImportedAt: string | null
+  /** Скільки записів зараз на телефоні й у файлі, без видалених. */
+  onPhone: Record<TableName, number>
+  inFile: Record<TableName, number>
+}
+
+/** Дивиться, що файл змінив би на цьому телефоні. Бази не змінює. */
+export async function previewImport(file: ExportFile): Promise<ImportPreview> {
+  const [tables, history, deviceId, memberId] = await db.transaction('r', [...SYNCED, db.local], async () => [
+    await readTables(),
+    (await getLocal<ImportHistory>('importHistory')) ?? {},
+    (await getLocal<string>('deviceId')) ?? null,
+    (await getLocal<string>('memberId')) ?? null,
+  ] as const)
+  const base = { file, plan: null, lastImportedAt: null, onPhone: countRecords(tables), inFile: countRecords(file.tables) }
+  if (isOwnFile(file, { deviceId, memberId })) return { ...base, mode: 'own' }
+  if (isStale(file, history)) return { ...base, mode: 'stale', lastImportedAt: history[file.deviceId]! }
+  const plan = planMerge(tables, file.tables)
+  if (plan.blocked) return { ...base, mode: 'currency' }
+  return { ...base, mode: 'merge', plan }
+}
+
+async function takeSnapshot(tables: Tables, memberId: string | null, history: ImportHistory): Promise<void> {
+  const snapshot: Snapshot = { key: 'lastImport', takenAt: new Date().toISOString(), tables, memberId, importHistory: history }
+  await db.snapshots.put(snapshot)
+}
+
+async function putRecords(tables: Tables): Promise<void> {
+  for (const name of TABLE_NAMES) {
+    const rows = (tables[name] as unknown[]).map((record) => checked(name, record))
+    if (rows.length) await (db[name] as { bulkPut: (rows: unknown[]) => Promise<unknown> }).bulkPut(rows)
+  }
+}
+
+export interface MergeOutcome {
+  accepted: number
+  kept: number
+  duplicates: number
+  skipped: number
+  /** Скільки записів другий телефон ще не має в цій версії: нуль — передавати файл назад уже не треба. */
+  outgoing: number
+}
+
+/** Файл не можна злити: він власний, старіший за вже імпортований або з іншою базовою валютою. */
+export class MergeBlockedError extends Error {
+  constructor(public mode: Exclude<ImportMode, 'merge'>) {
+    super(`this file cannot be merged: ${mode}`)
+    this.name = 'MergeBlockedError'
+  }
+}
+
+/**
+ * Злиття: вибір користувача застосовується однією операцією. План рахується наново з бази,
+ * якою вона є в цю мить, тож вибір діє лише на ті версії записів, які користувач бачив.
+ * Перед змінами зберігається знімок, і останній імпорт можна скасувати.
+ */
+export async function mergeFromFile(file: ExportFile, choices: MergeChoices): Promise<MergeOutcome> {
+  const now = new Date().toISOString()
+  return db.transaction('rw', [...SYNCED, db.local, db.snapshots], async () => {
+    const history = (await getLocal<ImportHistory>('importHistory')) ?? {}
+    const deviceId = (await getLocal<string>('deviceId')) ?? null
+    const memberId = (await getLocal<string>('memberId')) ?? null
+    if (isOwnFile(file, { deviceId, memberId })) throw new MergeBlockedError('own')
+    if (isStale(file, history)) throw new MergeBlockedError('stale')
+    const tables = await readTables()
+    if (mergeBlocker(tables, file.tables)) throw new MergeBlockedError('currency')
+
+    const result = applyMerge(tables, file.tables, choices, { by: memberId, now })
+    // Знімок замінюється, лише коли є що скасовувати: порожній імпорт не стирає попередній знімок.
+    if (result.changed) await takeSnapshot(tables, memberId, history)
+    await putRecords(result.puts)
+    await setLocal('importHistory', rememberImport(file, history))
+    const { accepted, kept, duplicates, skipped, outgoing } = result
+    return { accepted, kept, duplicates, skipped, outgoing }
+  })
+}
+
 /**
  * Відновлення з файлу: усі таблиці замінюються вмістом файлу однією операцією.
  * Якщо база не порожня, перед цим зберігається знімок, і відновлення можна скасувати.
  * «Хто я» скидається, якщо такого персонажа у файлі немає.
+ *
+ * Файл другого телефона приймається цілком, тож `baseRev` кожного запису стає рівним `rev`.
+ * Власна копія лишає свої `baseRev`. На новому телефоні ще невідомо, чия це копія:
+ * записи зберігаються як у файлі, а вирішує вибір «хто я» (`settleRestore`).
  */
 export async function restoreFromFile(file: ExportFile): Promise<void> {
-  const tables = prepareRestore(file.tables)
   await db.transaction('rw', [...SYNCED, db.local, db.snapshots], async () => {
     const history = (await getLocal<ImportHistory>('importHistory')) ?? {}
+    const deviceId = (await getLocal<string>('deviceId')) ?? null
     const memberId = (await getLocal<string>('memberId')) ?? null
-    if ((await db.household.count()) > 0) {
-      const snapshot: Snapshot = {
-        key: 'lastImport',
-        takenAt: new Date().toISOString(),
-        tables: await readTables(),
-        memberId,
-        importHistory: history,
-      }
-      await db.snapshots.put(snapshot)
-    }
+    const fresh = (await db.household.count()) === 0 && memberId === null
+    const tables = fresh || isOwnFile(file, { deviceId, memberId }) ? file.tables : prepareRestore(file.tables)
+
+    if ((await db.household.count()) > 0) await takeSnapshot(await readTables(), memberId, history)
     await writeTables(tables)
-    await setLocal('importHistory', rememberImport(file, history))
+    await setLocal('importHistory', rememberRestore(file, history))
+    if (fresh) await setLocal('restoredFrom', file.memberId ?? '')
+    else await db.local.delete('restoredFrom')
     const stillHere = tables.members.some((m) => m.id === memberId && !m.deleted)
     if (!stillHere) await db.local.delete('memberId')
   })
 }
 
+/**
+ * Після відновлення на новому телефоні вибрано «хто я». Якщо це не той, хто створив файл,
+ * то файл прийшов з другого телефона: усі записи прийнято, `baseRev` стає рівним `rev`.
+ * Якщо той самий — це власна копія, і записи лишаються як у файлі.
+ * Викликається всередині транзакції, що охоплює таблиці даних і локальні налаштування.
+ */
+export async function settleRestore(memberId: string): Promise<void> {
+  const from = await getLocal<string>('restoredFrom')
+  if (from === undefined) return
+  if (from !== memberId) await writeTables(prepareRestore(await readTables()))
+  await db.local.delete('restoredFrom')
+}
+
+/** Таблиці даних і локальні налаштування: те, що зачіпає `settleRestore`. */
+export const SETTLE_SCOPE = [...SYNCED, db.local]
+
 export async function getSnapshotTime(): Promise<string | null> {
   return (await db.snapshots.get('lastImport'))?.takenAt ?? null
 }
 
-/** Скасовує останнє відновлення: повертає базу до знімка. */
-export async function undoRestore(): Promise<boolean> {
+/** Скасовує останній імпорт (злиття чи відновлення): повертає базу до знімка. */
+export async function undoLastImport(): Promise<boolean> {
   return db.transaction('rw', [...SYNCED, db.local, db.snapshots], async () => {
     const snapshot = await db.snapshots.get('lastImport')
     if (!snapshot) return false
@@ -188,6 +295,7 @@ export async function undoRestore(): Promise<boolean> {
     await setLocal('importHistory', snapshot.importHistory)
     if (snapshot.memberId) await setLocal('memberId', snapshot.memberId)
     else await db.local.delete('memberId')
+    await db.local.delete('restoredFrom')
     await db.snapshots.delete('lastImport')
     return true
   })

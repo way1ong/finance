@@ -1,0 +1,400 @@
+import { Fragment, useMemo, type ReactNode } from 'react'
+import { useData } from '../app/data'
+import { useI18n } from '../app/i18n'
+import { useFormat } from '../app/queries'
+import { useToday } from '../app/today'
+import { SHARED_EMOJI } from '../components/Avatar'
+import { Icon } from '../components/Icon'
+import type { MessageKey } from '../i18n/dictionaries'
+import { UNRECORDED_EMOJI } from '../lib/balance'
+import { indexById } from '../lib/categories'
+import { formatRate, longDate, monthTitle, shortDate, shortDateTime } from '../lib/format'
+import { GROUP_CHOICES, type AnyRecord, type MergeChoice, type MergeGroup, type MergeItem } from '../lib/merge'
+import type { BalanceCheck, Category, Member, Rate, TableName, Tables, Transaction } from '../lib/model'
+import { FIRST_MONTH } from '../lib/month'
+
+/**
+ * Показ записів плану злиття: рядок запису, дві версії поруч і вибір.
+ * Розрахунків тут немає: групи, відмінні поля й наслідки вибору рахує `lib/merge.ts`.
+ */
+
+/** Чий бік показується: мій запис чи запис із файлу. */
+export type SideName = 'mine' | 'file'
+
+/** Довідники одного боку. Чого в ньому немає, береться з іншого, щоб назва не стала «Невідомо». */
+interface Side {
+  category: (id: string | null) => Category | undefined
+  member: (id: string | null) => Member | undefined
+}
+
+/** Запис одним рядком: значок, назва, підпис і сума. */
+interface RecordView {
+  emoji: string
+  title: string
+  sub: string
+  amount?: ReactNode
+  tone?: 'income' | 'expense'
+}
+
+/** Поле, яким відрізняються версії: значення в мене й у файлі. */
+interface DiffRow {
+  label: string
+  mine: ReactNode
+  theirs: ReactNode
+}
+
+interface FieldSpec<R> {
+  /** Поля запису, які показує цей рядок. */
+  fields: readonly (keyof R & string)[]
+  label: MessageKey
+  show: (record: R, side: Side) => ReactNode
+  /** Рядок зайвий: те саме вже каже інший рядок. */
+  skip?: (mine: R, theirs: R) => boolean
+}
+
+type Specs = { [T in TableName]: FieldSpec<Tables[T][number]>[] }
+
+export interface RecordText {
+  describe: (table: TableName, record: AnyRecord, side: SideName) => RecordView
+  /** Рядки порівняння для запису, що є в обох версіях. */
+  rows: (item: MergeItem) => DiffRow[]
+  /** Хто й коли вніс запис. */
+  created: (record: AnyRecord, side: SideName) => string
+  /** Хто й коли зробив останню правку або видалив запис. */
+  changed: (record: AnyRecord, side: SideName) => string
+}
+
+const EMPTY = '—'
+
+/** Тексти для записів файлу й телефона мовою інтерфейсу. */
+export function useRecordText(file: Tables): RecordText {
+  const { t, locale, categoryName } = useI18n()
+  const { categoryById, memberById, household } = useData()
+  const fmt = useFormat()
+  const today = useToday()
+  const base = household.baseCurrency
+
+  return useMemo(() => {
+    const fileCategories = indexById(file.categories)
+    const fileMembers = indexById(file.members)
+    const sides: Record<SideName, Side> = {
+      mine: {
+        category: (id) => (id ? (categoryById.get(id) ?? fileCategories.get(id)) : undefined),
+        member: (id) => (id ? (memberById.get(id) ?? fileMembers.get(id)) : undefined),
+      },
+      file: {
+        category: (id) => (id ? (fileCategories.get(id) ?? categoryById.get(id)) : undefined),
+        member: (id) => (id ? (fileMembers.get(id) ?? memberById.get(id)) : undefined),
+      },
+    }
+
+    const typeName = (category: Category | undefined, side: Side) => {
+      const parent = category?.parentId ? side.category(category.parentId) : undefined
+      return `${parent ? `${categoryName(parent)} · ` : ''}${categoryName(category)}`
+    }
+    const typeLabel = (id: string | null, side: Side) => {
+      const category = side.category(id)
+      return `${category?.emoji ? `${category.emoji} ` : ''}${typeName(category, side)}`
+    }
+    const memberLabel = (id: string | null, side: Side) => {
+      if (!id) return `${SHARED_EMOJI} ${t('common.shared')}`
+      const member = side.member(id)
+      return member ? `${member.emoji} ${member.name}` : t('common.unknown')
+    }
+    const yesNo = (value: boolean) => t(value ? 'common.yes' : 'common.no')
+    const sinceMonth = (month: string, value: string) => (month === FIRST_MONTH ? value : `${monthTitle(month, locale)}: ${value}`)
+
+    const describe = (table: TableName, record: AnyRecord, sideName: SideName): RecordView => {
+      const side = sides[sideName]
+      switch (table) {
+        case 'transactions': {
+          const tx = record as Transaction
+          const category = side.category(tx.categoryId)
+          const income = tx.kind === 'income'
+          const foreign = tx.currency !== base
+          return {
+            emoji: category?.emoji || '•',
+            title: typeName(category, side),
+            sub: [shortDate(tx.date, locale, today), memberLabel(tx.memberId, side), tx.note].filter(Boolean).join(' · '),
+            amount: (
+              <>
+                <span>{fmt.money(income ? tx.baseAmount : -tx.baseAmount, income ? 'always' : 'auto')}</span>
+                {foreign && <small>{fmt.moneyIn(tx.amount, tx.currency)}</small>}
+              </>
+            ),
+            tone: tx.kind,
+          }
+        }
+        case 'members': {
+          const member = record as Member
+          const kind = t(`memberKind.${member.kind}`)
+          return { emoji: member.emoji || '🙂', title: member.name, sub: member.archived ? `${kind} · ${t('members.archive')}` : kind }
+        }
+        case 'categories': {
+          const category = record as Category
+          const kind = t(`kind.${category.kind}`)
+          return {
+            emoji: category.emoji || '•',
+            title: typeName(category, side),
+            sub: category.archived ? `${kind} · ${t('types.archive')}` : kind,
+          }
+        }
+        case 'rates': {
+          const rate = record as Rate
+          return {
+            emoji: '💱',
+            title: t('currencies.rateLine', { currency: rate.currency, rate: formatRate(rate.rate, locale) }),
+            sub: t('currencies.since', { date: longDate(rate.fromDate, locale) }),
+          }
+        }
+        case 'balanceChecks': {
+          const check = record as BalanceCheck
+          return {
+            emoji: UNRECORDED_EMOJI,
+            title: t('check.title'),
+            sub: [shortDate(check.date, locale, today), check.note].filter(Boolean).join(' · '),
+            amount: <span>{fmt.money(check.amount)}</span>,
+          }
+        }
+        case 'household':
+          return { emoji: '🏠', title: t('import.household'), sub: '' }
+      }
+    }
+
+    const specs: Specs = {
+      transactions: [
+        { fields: ['date'], label: 'form.date', show: (r) => longDate(r.date, locale) },
+        { fields: ['kind'], label: 'records.filterKind', show: (r) => t(`kind.${r.kind}`) },
+        { fields: ['amount', 'currency'], label: 'form.amount', show: (r) => fmt.moneyIn(r.amount, r.currency) },
+        {
+          fields: ['baseAmount'],
+          label: 'import.field.baseAmount',
+          show: (r) => fmt.money(r.baseAmount),
+          // У базовій валюті ця сума повторює попередній рядок.
+          skip: (a, b) => a.currency === base && b.currency === base,
+        },
+        { fields: ['categoryId'], label: 'form.type', show: (r, side) => typeLabel(r.categoryId, side) },
+        { fields: ['rhythm'], label: 'form.rhythm', show: (r) => t(`rhythm.${r.rhythm}`) },
+        { fields: ['memberId'], label: 'form.member', show: (r, side) => memberLabel(r.memberId, side) },
+        { fields: ['note'], label: 'form.note', show: (r) => r.note || EMPTY },
+      ],
+      members: [
+        { fields: ['name'], label: 'members.name', show: (r) => r.name },
+        { fields: ['kind'], label: 'members.kind', show: (r) => t(`memberKind.${r.kind}`) },
+        { fields: ['emoji'], label: 'members.emoji', show: (r) => r.emoji || EMPTY },
+        { fields: ['color'], label: 'members.color', show: (r) => <span className="swatch" style={{ background: r.color }} /> },
+        { fields: ['archived'], label: 'import.field.archived', show: (r) => yesNo(r.archived) },
+      ],
+      categories: [
+        { fields: ['name', 'presetKey'], label: 'types.name', show: (r) => categoryName(r) },
+        { fields: ['emoji'], label: 'types.emoji', show: (r) => r.emoji || EMPTY },
+        {
+          fields: ['parentId'],
+          label: 'types.parent',
+          show: (r, side) => (r.parentId ? categoryName(side.category(r.parentId)) : t('types.topLevel')),
+        },
+        { fields: ['kind'], label: 'records.filterKind', show: (r) => t(`kind.${r.kind}`) },
+        { fields: ['defaultRhythm'], label: 'types.rhythm', show: (r) => t(`rhythm.${r.defaultRhythm}`) },
+        { fields: ['defaultMemberId'], label: 'types.member', show: (r, side) => memberLabel(r.defaultMemberId, side) },
+        { fields: ['order'], label: 'import.field.order', show: (r) => String(r.order) },
+        { fields: ['archived'], label: 'import.field.archived', show: (r) => yesNo(r.archived) },
+      ],
+      rates: [
+        { fields: ['currency'], label: 'form.currency', show: (r) => r.currency },
+        { fields: ['fromDate'], label: 'currencies.from', show: (r) => longDate(r.fromDate, locale) },
+        { fields: ['rate'], label: 'currencies.rate', show: (r) => formatRate(r.rate, locale) },
+      ],
+      balanceChecks: [
+        { fields: ['date'], label: 'form.date', show: (r) => longDate(r.date, locale) },
+        { fields: ['amount'], label: 'check.actual', show: (r) => fmt.money(r.amount) },
+        { fields: ['note'], label: 'form.note', show: (r) => r.note || EMPTY },
+      ],
+      household: [
+        { fields: ['baseCurrency'], label: 'currencies.base', show: (r) => r.baseCurrency },
+        {
+          fields: ['currencies'],
+          label: 'currencies.list',
+          show: (r) => r.currencies.filter((code) => code !== r.baseCurrency).join(', ') || EMPTY,
+        },
+        { fields: ['openingBalance'], label: 'household.openingBalance', show: (r) => fmt.money(r.openingBalance) },
+        {
+          fields: ['openingDate'],
+          label: 'household.openingDate',
+          show: (r) => (r.openingDate ? longDate(r.openingDate, locale) : t('household.noDate')),
+        },
+        {
+          fields: ['monthStarts'],
+          label: 'household.monthStartDay',
+          show: (r) => r.monthStarts.map((rule) => sinceMonth(rule.fromMonth, String(rule.day))).join('; ') || EMPTY,
+        },
+        {
+          fields: ['reserveFund'],
+          label: 'household.reserve',
+          show: (r) => r.reserveFund.map((rule) => sinceMonth(rule.fromMonth, fmt.money(rule.amount))).join('; ') || EMPTY,
+        },
+      ],
+    }
+
+    const state = (record: AnyRecord) => t(record.deleted ? 'import.state.deleted' : 'import.state.alive')
+
+    const rows = (item: MergeItem): DiffRow[] => {
+      const mine = item.local
+      if (!mine) return []
+      const theirs = item.incoming
+      const left = new Set(item.diff)
+      const out: DiffRow[] = []
+      if (left.delete('deleted')) out.push({ label: t('import.field.state'), mine: state(mine), theirs: state(theirs) })
+      // Видалену версію з чинною порівнювати по полях нема чого: вибір — між «є» та «немає».
+      if (mine.deleted || theirs.deleted) return out
+      for (const spec of specs[item.table] as unknown as FieldSpec<AnyRecord>[]) {
+        if (!spec.fields.some((field) => left.has(field))) continue
+        for (const field of spec.fields) left.delete(field)
+        if (spec.skip?.(mine, theirs)) continue
+        out.push({ label: t(spec.label), mine: spec.show(mine, sides.mine), theirs: spec.show(theirs, sides.file) })
+      }
+      // Поле, якого цей екран ще не знає: видно хоча б те, що воно змінилося.
+      if (left.size) out.push({ label: t('import.field.other'), mine: EMPTY, theirs: t('import.changedValue') })
+      return out
+    }
+
+    const authorOf = (id: string | null, side: Side) => (id ? (side.member(id)?.name ?? t('common.unknown')) : null)
+
+    const created = (record: AnyRecord, sideName: SideName) => {
+      const name = authorOf(record.createdBy, sides[sideName])
+      const time = shortDateTime(record.createdAt, locale, today)
+      return name ? t('form.createdBy', { name, time }) : t('import.createdAt', { time })
+    }
+
+    const changed = (record: AnyRecord, sideName: SideName) => {
+      if (!record.deleted && record.updatedAt === record.createdAt) return created(record, sideName)
+      const name = authorOf(record.updatedBy, sides[sideName])
+      const time = shortDateTime(record.updatedAt, locale, today)
+      if (record.deleted) return name ? t('import.deletedBy', { name, time }) : t('import.deletedAt', { time })
+      return name ? t('form.updatedBy', { name, time }) : t('import.changedAt', { time })
+    }
+
+    return { describe, rows, created, changed }
+  }, [file, categoryById, memberById, base, t, locale, categoryName, fmt, today])
+}
+
+function RecordLine({ view, note }: { view: RecordView; note?: string }) {
+  return (
+    <>
+      <span className="tx-emoji">{view.emoji}</span>
+      <span className="tx-main">
+        <span className="tx-title">{view.title}</span>
+        {(note ?? view.sub) && <span className="tx-sub">{note ?? view.sub}</span>}
+      </span>
+      {view.amount && <span className={`tx-amount ${view.tone ?? ''}`}>{view.amount}</span>}
+    </>
+  )
+}
+
+/** Як називаються варіанти в кожній групі: «Прийняти» для видаленого запису — це «Видалити». */
+const CHOICE_LABELS: Record<MergeGroup, Record<MergeChoice, MessageKey>> = {
+  new: { accept: 'import.choice.accept', keep: 'import.choice.keep', skip: 'import.choice.skip' },
+  changed: { accept: 'import.choice.accept', keep: 'import.choice.keep', skip: 'import.choice.skip' },
+  conflict: { accept: 'import.choice.accept', keep: 'import.choice.keep', skip: 'import.choice.skip' },
+  deleted: { accept: 'import.choice.delete', keep: 'import.choice.keepRecord', skip: 'import.choice.skip' },
+  duplicate: { accept: 'import.choice.both', keep: 'import.choice.duplicate', skip: 'import.choice.skip' },
+}
+
+interface DecisionCardProps {
+  item: MergeItem
+  text: RecordText
+  /** Зроблений вибір; `null` — ще не вирішено. */
+  choice: MergeChoice | null
+  onChoose: (choice: MergeChoice) => void
+}
+
+/** Запис, який треба розглянути: змінений, видалений, конфлікт або можливий дубль. */
+export function DecisionCard({ item, text, choice, onChoose }: DecisionCardProps) {
+  const { t } = useI18n()
+  const rows = text.rows(item)
+  const title = text.describe(item.table, item.local ?? item.incoming, item.local ? 'mine' : 'file').title
+
+  return (
+    <div className={`merge-item${choice === null ? ' undecided' : ''}`}>
+      {item.group === 'duplicate' && item.twin ? (
+        <>
+          <span className="merge-caption">{t('import.theirs')}</span>
+          <div className="merge-line">
+            <RecordLine view={text.describe(item.table, item.incoming, 'file')} />
+          </div>
+          <p className="merge-meta">{text.created(item.incoming, 'file')}</p>
+          <span className="merge-caption">{t('import.mine')}</span>
+          <div className="merge-line">
+            <RecordLine view={text.describe(item.table, item.twin, 'mine')} />
+          </div>
+          <p className="merge-meta">{text.created(item.twin, 'mine')}</p>
+        </>
+      ) : (
+        item.local && (
+          <>
+            <div className="merge-line">
+              <RecordLine view={text.describe(item.table, item.local, 'mine')} />
+            </div>
+            {item.group === 'deleted' ? (
+              <p className="merge-meta">{text.changed(item.incoming, 'file')}</p>
+            ) : (
+              <div className="merge-diff">
+                <span className="merge-diff-head">{t('import.mine')}</span>
+                <span className="merge-diff-head">{t('import.theirs')}</span>
+                <span className="merge-diff-meta">{text.changed(item.local, 'mine')}</span>
+                <span className="merge-diff-meta">{text.changed(item.incoming, 'file')}</span>
+                {rows.map((row) => (
+                  <Fragment key={row.label}>
+                    <span className="merge-diff-label">{row.label}</span>
+                    <span className="merge-diff-value">{row.mine}</span>
+                    <span className="merge-diff-value theirs">{row.theirs}</span>
+                  </Fragment>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      )}
+
+      <div className="segmented" role="radiogroup" aria-label={title}>
+        {GROUP_CHOICES[item.group].map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={choice === option}
+            className={choice === option ? 'active' : ''}
+            onClick={() => onChoose(option)}
+          >
+            {t(CHOICE_LABELS[item.group][option])}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+interface NewRowProps {
+  item: MergeItem
+  text: RecordText
+  accepted: boolean
+  /** Запис приймається разом із тим, який на нього посилається: зняти позначку не можна. */
+  needed: boolean
+  onToggle: () => void
+}
+
+/** Новий запис із файлу: дотик перемикає «прийняти» й «пропустити». */
+export function NewRow({ item, text, accepted, needed, onToggle }: NewRowProps) {
+  const { t } = useI18n()
+  return (
+    <button
+      type="button"
+      className={`tx-row merge-new${accepted ? '' : ' skipped'}`}
+      aria-pressed={accepted}
+      disabled={needed}
+      onClick={onToggle}
+    >
+      <RecordLine view={text.describe(item.table, item.incoming, 'file')} note={needed ? t('import.needed') : undefined} />
+      <span className="merge-check">{accepted && <Icon name="check" size={20} />}</span>
+    </button>
+  )
+}
