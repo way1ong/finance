@@ -12,11 +12,14 @@ import { latestAmount, normalizeAmounts } from '../lib/amounts'
 import { UNRECORDED_EMOJI } from '../lib/balance'
 import { indexById } from '../lib/categories'
 import { formatRate, longDate, monthTitle, shortDate, shortDateTime } from '../lib/format'
+import { DEFAULT_GOAL_EMOJI } from '../lib/goals'
 import { GROUP_CHOICES, type AnyRecord, type MergeChoice, type MergeGroup, type MergeItem } from '../lib/merge'
 import type {
   BalanceCheck,
   Budget,
   Category,
+  Goal,
+  GoalEntry,
   Member,
   Occurrence,
   PlanItem,
@@ -40,6 +43,7 @@ interface Side {
   category: (id: string | null) => Category | undefined
   member: (id: string | null) => Member | undefined
   planItem: (id: string | null) => PlanItem | undefined
+  goal: (id: string | null) => Goal | undefined
 }
 
 /** Запис одним рядком: значок, назва, підпис і сума. */
@@ -87,23 +91,28 @@ export function useRecordText(file: Tables): RecordText {
   const { categoryById, memberById, household } = useData()
   const fmt = useFormat()
   const today = useToday()
-  const planItemById = usePlan()?.index.itemById
+  const plan = usePlan()
+  const planItemById = plan?.index.itemById
+  const goalById = plan?.goalIndex.goalById
   const base = household.baseCurrency
 
   return useMemo(() => {
     const fileCategories = indexById(file.categories)
     const fileMembers = indexById(file.members)
     const filePlanItems = indexById(file.planItems)
+    const fileGoals = indexById(file.goals)
     const sides: Record<SideName, Side> = {
       mine: {
         category: (id) => (id ? (categoryById.get(id) ?? fileCategories.get(id)) : undefined),
         member: (id) => (id ? (memberById.get(id) ?? fileMembers.get(id)) : undefined),
         planItem: (id) => (id ? (planItemById?.get(id) ?? filePlanItems.get(id)) : undefined),
+        goal: (id) => (id ? (goalById?.get(id) ?? fileGoals.get(id)) : undefined),
       },
       file: {
         category: (id) => (id ? (fileCategories.get(id) ?? categoryById.get(id)) : undefined),
         member: (id) => (id ? (fileMembers.get(id) ?? memberById.get(id)) : undefined),
         planItem: (id) => (id ? (filePlanItems.get(id) ?? planItemById?.get(id)) : undefined),
+        goal: (id) => (id ? (fileGoals.get(id) ?? goalById?.get(id)) : undefined),
       },
     }
 
@@ -131,6 +140,11 @@ export function useRecordText(file: Tables): RecordText {
     /** Раз планового платежу: «Оренда квартири, 1 грудня 2026 р.». */
     const planLink = (id: string | null, dueDate: string | null, side: Side) =>
       id && dueDate ? `${planItemName(id, side)}, ${longDate(dueDate, locale)}` : t('import.field.noPlan')
+    const goalLabel = (id: string | null, side: Side) => {
+      if (!id) return t('import.field.noGoal')
+      const goal = side.goal(id)
+      return goal ? `${goal.emoji || DEFAULT_GOAL_EMOJI} ${goal.name}` : t('common.unknown')
+    }
     const scheduleLine = (item: PlanItem) => {
       const text = scheduleText(item.schedule, t, tn, locale)
       const shift = item.schedule.weekendShift
@@ -148,7 +162,10 @@ export function useRecordText(file: Tables): RecordText {
           return {
             emoji: category?.emoji || '•',
             title: typeName(category, side),
-            sub: [shortDate(tx.date, locale, today), memberLabel(tx.memberId, side), tx.note].filter(Boolean).join(' · '),
+            // Витрату зі збору видно одразу: вона зменшить відкладене у зборі.
+            sub: [shortDate(tx.date, locale, today), memberLabel(tx.memberId, side), tx.goalId && goalLabel(tx.goalId, side), tx.note]
+              .filter(Boolean)
+              .join(' · '),
             amount: (
               <>
                 <span>{fmt.money(income ? tx.baseAmount : -tx.baseAmount, income ? 'always' : 'auto')}</span>
@@ -237,6 +254,29 @@ export function useRecordText(file: Tables): RecordText {
             amount: <span>{fmt.money(latestAmount(budget.amounts))}</span>,
           }
         }
+        case 'goals': {
+          const goal = record as Goal
+          return {
+            emoji: goal.emoji || DEFAULT_GOAL_EMOJI,
+            title: goal.name,
+            sub: [t('import.goal'), shortDate(goal.targetDate, locale, today), goal.closedDate !== null && t('import.goal.closed')]
+              .filter(Boolean)
+              .join(' · '),
+            amount: <span>{fmt.money(goal.targetAmount)}</span>,
+          }
+        }
+        case 'goalEntries': {
+          const entry = record as GoalEntry
+          const goal = side.goal(entry.goalId)
+          return {
+            emoji: goal?.emoji || DEFAULT_GOAL_EMOJI,
+            title: goal?.name ?? t('common.unknown'),
+            sub: [t(entry.amount > 0 ? 'import.goalEntry.add' : 'import.goalEntry.take'), shortDate(entry.date, locale, today), entry.note]
+              .filter(Boolean)
+              .join(' · '),
+            amount: <span>{fmt.money(entry.amount, 'always')}</span>,
+          }
+        }
         case 'household':
           return { emoji: '🏠', title: t('import.household'), sub: '' }
       }
@@ -263,6 +303,7 @@ export function useRecordText(file: Tables): RecordText {
           label: 'import.field.planLink',
           show: (r, side) => planLink(r.planItemId, r.dueDate, side),
         },
+        { fields: ['goalId'], label: 'form.goal', show: (r, side) => goalLabel(r.goalId, side) },
       ],
       planItems: [
         { fields: ['name'], label: 'plan.form.name', show: (r) => r.name },
@@ -308,6 +349,25 @@ export function useRecordText(file: Tables): RecordText {
       budgets: [
         { fields: ['categoryId'], label: 'form.type', show: (r, side) => typeLabel(r.categoryId, side) },
         { fields: ['amounts'], label: 'import.field.limit', show: (r) => amountHistory(r.amounts, base) },
+      ],
+      goals: [
+        { fields: ['name'], label: 'plan.form.name', show: (r) => r.name },
+        { fields: ['emoji'], label: 'members.emoji', show: (r) => r.emoji || EMPTY },
+        { fields: ['targetAmount'], label: 'goals.metric.target', show: (r) => fmt.money(r.targetAmount) },
+        { fields: ['targetDate'], label: 'goals.metric.date', show: (r) => longDate(r.targetDate, locale) },
+        { fields: ['categoryId'], label: 'form.type', show: (r, side) => typeLabel(r.categoryId, side) },
+        { fields: ['memberId'], label: 'goals.form.member', show: (r, side) => memberLabel(r.memberId, side) },
+        {
+          fields: ['closedDate'],
+          label: 'import.field.goalState',
+          show: (r) => (r.closedDate ? t('import.field.goalClosed', { date: longDate(r.closedDate, locale) }) : t('import.field.goalOpen')),
+        },
+      ],
+      goalEntries: [
+        { fields: ['goalId'], label: 'form.goal', show: (r, side) => goalLabel(r.goalId, side) },
+        { fields: ['date'], label: 'form.date', show: (r) => longDate(r.date, locale) },
+        { fields: ['amount'], label: 'form.amount', show: (r) => fmt.money(r.amount, 'always') },
+        { fields: ['note'], label: 'form.note', show: (r) => r.note || EMPTY },
       ],
       members: [
         { fields: ['name'], label: 'members.name', show: (r) => r.name },
@@ -405,7 +465,7 @@ export function useRecordText(file: Tables): RecordText {
     }
 
     return { describe, rows, created, changed }
-  }, [file, categoryById, memberById, planItemById, base, t, tn, locale, categoryName, fmt, today])
+  }, [file, categoryById, memberById, planItemById, goalById, base, t, tn, locale, categoryName, fmt, today])
 }
 
 function RecordLine({ view, note }: { view: RecordView; note?: string }) {

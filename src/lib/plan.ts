@@ -1,5 +1,6 @@
 import { amountFor } from './amounts'
 import { addDays, diffDays, type IsoDate } from './date'
+import { goalsMonth, type GoalState } from './goals'
 import type { Occurrence, PlanItem, Rate, Rhythm, Transaction } from './model'
 import { budgetMonthOf, budgetMonthRange, type MonthKey, type MonthStartRule } from './month'
 import { toBaseAmount } from './rates'
@@ -347,12 +348,26 @@ export interface CalendarMonth {
   income: number
   /** Скільки разів у місяці ще чекає оплати. */
   open: number
-  /** Сума платежів перевищує середню за показані місяці на 30% і більше. */
+  /** Відкладування у збори цього місяця: для поточного — уже зібране разом із тим, що ще треба відкласти. */
+  saving: number
+  /**
+   * Сума місяця в календарі: планові платежі й відкладування у збори. Сама витрата збору сюди не входить:
+   * вона покрита відкладеним і вдруге не рахується.
+   */
+  total: number
+  /** Сума місяця перевищує середню за показані місяці на 30% і більше. */
   heavy: boolean
 }
 
-/** Суми планових платежів і надходжень по місяцях. */
-export function planCalendar(index: PlanIndex, ctx: PlanContext, months: readonly MonthKey[], today: IsoDate): CalendarMonth[] {
+/** Суми планових платежів, надходжень і відкладувань у збори по місяцях. */
+export function planCalendar(
+  index: PlanIndex,
+  ctx: PlanContext,
+  months: readonly MonthKey[],
+  today: IsoDate,
+  goals: readonly GoalState[] = [],
+): CalendarMonth[] {
+  const current = budgetMonthOf(today, ctx.monthStarts)
   const rows = months.map((month) => {
     let expense = 0
     let income = 0
@@ -363,9 +378,10 @@ export function planCalendar(index: PlanIndex, ctx: PlanContext, months: readonl
       if (occurrence.item.kind === 'income') income += occurrence.baseAmount ?? 0
       else expense += occurrence.baseAmount ?? 0
     }
-    return { month, expense, income, open, heavy: false }
+    const saving = goalsMonth(goals, current, month).saving
+    return { month, expense, income, open, saving, total: expense + saving, heavy: false }
   })
-  const average = rows.length ? rows.reduce((sum, row) => sum + row.expense, 0) / rows.length : 0
-  for (const row of rows) row.heavy = average > 0 && row.expense >= average * (1 + HEAVY_MONTH_EXCESS)
+  const average = rows.length ? rows.reduce((sum, row) => sum + row.total, 0) / rows.length : 0
+  for (const row of rows) row.heavy = average > 0 && row.total >= average * (1 + HEAVY_MONTH_EXCESS)
   return rows
 }

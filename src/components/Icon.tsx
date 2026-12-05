@@ -29,6 +29,7 @@ const PATHS = {
   household: 'M4 20V9l8-5 8 5v11M9 20v-6h6v6M3 20h18',
   warning: 'M12 4 2.5 20h19zM12 10v5M12 17.5h.01',
   undo: 'M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
 } as const
 
 export type IconName = keyof typeof PATHS

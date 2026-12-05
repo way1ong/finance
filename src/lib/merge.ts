@@ -2,6 +2,8 @@ import {
   TABLE_NAMES,
   type Budget,
   type Category,
+  type Goal,
+  type GoalEntry,
   type Member,
   type Occurrence,
   type PlanItem,
@@ -148,7 +150,9 @@ const TABLE_ORDER: Record<TableName, number> = {
   planItems: 5,
   budgets: 6,
   occurrences: 7,
-  transactions: 8,
+  goals: 8,
+  goalEntries: 9,
+  transactions: 10,
 }
 
 /**
@@ -303,14 +307,21 @@ export function acceptAll(plan: MergePlan, choices: MergeChoices = {}): Record<s
 
 /**
  * Записи, без яких запис показувався б із «Невідомо» або нічого не означав би:
- * тип, персонаж, батьківський тип, автор, а для оплати й винятку — сам плановий платіж.
+ * тип, персонаж, батьківський тип, автор, для оплати й винятку — сам плановий платіж,
+ * для внеску й витрати зі збору — сам збір.
  */
 function referencesOf(table: TableName, record: AnyRecord): string[] {
   const member = (id: string | null | undefined) => (id ? [`members:${id}`] : [])
   const authors = [...member(record.createdBy), ...member(record.updatedBy)]
   if (table === 'transactions') {
     const t = record as Transaction
-    return [`categories:${t.categoryId}`, ...(t.planItemId ? [`planItems:${t.planItemId}`] : []), ...member(t.memberId), ...authors]
+    return [
+      `categories:${t.categoryId}`,
+      ...(t.planItemId ? [`planItems:${t.planItemId}`] : []),
+      ...(t.goalId ? [`goals:${t.goalId}`] : []),
+      ...member(t.memberId),
+      ...authors,
+    ]
   }
   if (table === 'categories') {
     const c = record as Category
@@ -322,6 +333,11 @@ function referencesOf(table: TableName, record: AnyRecord): string[] {
   }
   if (table === 'occurrences') return [`planItems:${(record as Occurrence).planItemId}`, ...authors]
   if (table === 'budgets') return [`categories:${(record as Budget).categoryId}`, ...authors]
+  if (table === 'goals') {
+    const g = record as Goal
+    return [`categories:${g.categoryId}`, ...member(g.memberId), ...authors]
+  }
+  if (table === 'goalEntries') return [`goals:${(record as GoalEntry).goalId}`, ...authors]
   if (table === 'balanceChecks') return authors
   return []
 }
@@ -440,8 +456,12 @@ export function applyMerge(local: Tables, incoming: Tables, choices: MergeChoice
 function reviveUsed(state: Working, put: (table: TableName, record: AnyRecord) => void, stamp: Stamp): number {
   const usedCategories = new Set<string>()
   const usedMembers = new Set<string>()
-  // Чинний запис і чинний плановий платіж однаково тримають свій тип і персонажа.
-  for (const t of [...state.transactions.values(), ...state.planItems.values()] as (Transaction | PlanItem)[]) {
+  // Чинний запис, чинний плановий платіж і чинний збір однаково тримають свій тип і персонажа.
+  for (const t of [...state.transactions.values(), ...state.planItems.values(), ...state.goals.values()] as (
+    | Transaction
+    | PlanItem
+    | Goal
+  )[]) {
     if (t.deleted) continue
     usedCategories.add(t.categoryId)
     for (const id of [t.memberId, t.createdBy, t.updatedBy]) if (id) usedMembers.add(id)

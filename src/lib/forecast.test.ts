@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { UNRECORDED_CATEGORY_ID } from './balance'
 import { presetId, seedCategories } from './categories'
 import { AVERAGE_MONTHS, FORECAST_MONTHS, forecast, variableAverages, type ForecastInput } from './forecast'
-import type { Budget, BalanceCheck, Occurrence, PlanItem, Transaction } from './model'
+import { buildGoalIndex, goalStates } from './goals'
+import type { Budget, BalanceCheck, Goal, GoalEntry, Occurrence, PlanItem, Transaction } from './model'
 import { FIRST_MONTH } from './month'
 import { buildPlanIndex } from './plan'
-import { budget, check, exception, household, monthly, payment, plainContext as ctx, planItem, tx } from './testkit'
+import { budget, check, exception, goal, goalEntry, household, monthly, payment, plainContext as ctx, planItem, tx } from './testkit'
 
 // 5 грудня 2026 — субота.
 const today = '2026-12-05'
@@ -20,6 +21,8 @@ interface Scenario {
   planItems?: PlanItem[]
   occurrences?: Occurrence[]
   budgets?: Budget[]
+  goals?: Goal[]
+  goalEntries?: GoalEntry[]
   reserve?: number
   opening?: { balance: number; date: string | null }
   today?: string
@@ -28,6 +31,7 @@ interface Scenario {
 
 function input(scenario: Scenario): ForecastInput {
   const transactions = scenario.transactions ?? []
+  const day = scenario.today ?? today
   const opening = scenario.opening ?? { balance: 500_000, date: '2026-09-01' }
   return {
     household: household({ openingBalance: opening.balance, openingDate: opening.date }),
@@ -39,7 +43,10 @@ function input(scenario: Scenario): ForecastInput {
     budgets: scenario.budgets ?? [],
     index: buildPlanIndex(scenario.planItems ?? [], scenario.occurrences ?? [], transactions),
     ctx,
-    today: scenario.today ?? today,
+    goals: scenario.goals
+      ? goalStates(buildGoalIndex(scenario.goals, scenario.goalEntries ?? [], transactions), ctx.monthStarts, day)
+      : undefined,
+    today: day,
     months: scenario.months,
   }
 }
@@ -284,5 +291,85 @@ describe('прогноз', () => {
     expect(result.months[0]).toMatchObject({ month: '2026-11', from: '2026-11-10', to: '2026-12-09', isCurrent: true, income: 0 })
     expect(result.months[1]).toMatchObject({ month: '2026-12', from: '2026-12-10', to: '2027-01-09', income: 400_000 })
     expect(result.basisMonths).toEqual(['2026-09', '2026-10'])
+  })
+})
+
+describe('збори в прогнозі', () => {
+  // 300 000 до 20 березня: чотири місяці по 75 000; у грудні 60 000 уже відкладено.
+  const trip = goal('trip', { targetAmount: 300_000, targetDate: '2027-03-20' })
+  const saved = [goalEntry('trip', '2026-12-02', 60_000)]
+
+  it('внесок залишку не змінює, а майбутня витрата збору стоїть у місяці його дати', () => {
+    const plain = forecast(input({ transactions: history(), planItems: [salary, rent] }))
+    const result = forecast(input({ transactions: history(), planItems: [salary, rent], goals: [trip], goalEntries: saved }))
+    expect(result.balance).toBe(plain.balance)
+    expect(result.months.slice(0, 3).map((row) => row.endBalance)).toEqual([420_000, 450_000, 480_000])
+    expect(result.months.slice(0, 3).every((row) => row.goalPurchases === 0)).toBe(true)
+    // Березень: 480 + 400 − оренда 250 − покупка 300 − змінні 120 = 210 тисяч.
+    expect(result.months[3]).toMatchObject({ month: '2027-03', planned: 550_000, goalPurchases: 300_000, endBalance: 210_000 })
+    expect(result.months[4]).toMatchObject({ month: '2027-04', planned: 250_000, goalPurchases: 0, endBalance: 240_000 })
+    expect(plain.months[3]).toMatchObject({ planned: 250_000, goalPurchases: 0, goalsSaved: 0, endBalance: 510_000 })
+  })
+
+  it('відкладене у зборах росте мінімумами й зникає після покупки; вільний залишок його не має', () => {
+    const result = forecast(input({ transactions: history(), planItems: [salary, rent], goals: [trip], goalEntries: saved }))
+    expect(result.months.slice(0, 5).map((row) => row.goalsSaved)).toEqual([75_000, 150_000, 225_000, 0, 0])
+    expect(result.months.slice(0, 5).map((row) => row.free)).toEqual([345_000, 300_000, 255_000, 210_000, 240_000])
+    // Без зборів вільний залишок дорівнює залишку на кінець місяця.
+    const plain = forecast(input({ transactions: history(), planItems: [salary, rent] }))
+    for (const row of plain.months) expect(row.free).toBe(row.endBalance)
+  })
+
+  it('вільний залишок: без резервного фонду, відкладеного на платежі й відкладеного у зборах', () => {
+    const insured = { ...insurance, setAside: true }
+    const result = forecast(
+      input({
+        transactions: history(),
+        planItems: [salary, rent, insured],
+        goals: [trip],
+        goalEntries: saved,
+        reserve: 100_000,
+        opening: { balance: 900_000, date: '2026-09-01' },
+      }),
+    )
+    const rows = result.months.slice(0, 5)
+    expect(rows.map((row) => row.endBalance)).toEqual([820_000, 850_000, 880_000, 310_000, 340_000])
+    // Страховка 300 000 у березні: дев'ять, десять, одинадцять дванадцятих, а після сплати відлік з початку.
+    expect(rows.map((row) => row.setAside)).toEqual([225_000, 250_000, 275_000, 0, 25_000])
+    expect(rows.map((row) => row.goalsSaved)).toEqual([75_000, 150_000, 225_000, 0, 0])
+    expect(rows.map((row) => row.free)).toEqual([420_000, 350_000, 280_000, 210_000, 215_000])
+    // Страховка й покупка в березні забрали з залишку 600 тисяч, а з вільного — лише останні частки.
+    expect(result.firstShortfall).toBeNull()
+  })
+
+  it('вільний залишок від\'ємний, хоча резервний фонд іще цілий: на відкладене у зборі грошей не вистачає', () => {
+    const result = forecast(input({ transactions: history(), planItems: [salary, rent], goals: [trip], goalEntries: saved, reserve: 400_000 }))
+    // Грудень: залишок 420 тисяч, фонд 400, у зборі 75.
+    expect(result.months[0]).toMatchObject({ endBalance: 420_000, shortfall: 0, goalsSaved: 75_000, free: -55_000 })
+    // Попередження про фонд дивиться лише на залишок: він опуститься нижче фонду в місяці покупки.
+    expect(result.firstShortfall).toMatchObject({ month: '2027-03', endBalance: 210_000, shortfall: 190_000 })
+  })
+
+  it('дата збору минула: витрата чекає в поточному місяці', () => {
+    const late = goal('late', { targetAmount: 100_000, targetDate: '2026-11-20' })
+    const result = forecast(input({ transactions: history(), planItems: [salary, rent], goals: [late] }))
+    expect(result.months[0]).toMatchObject({ planned: 100_000, goalPurchases: 100_000, endBalance: 320_000, goalsSaved: 0, free: 320_000 })
+    expect(result.months[1]).toMatchObject({ planned: 250_000, goalPurchases: 0 })
+  })
+
+  it('уже витрачене зі збору вдруге не рахується, навіть із майбутньою датою', () => {
+    const tickets = tx({ date: '2026-12-20', amount: 120_000, categoryId: leisure, rhythm: 'oneoff', goalId: 'trip' })
+    const result = forecast(input({ transactions: [...history(), tickets], planItems: [salary, rent], goals: [trip], goalEntries: saved }))
+    // Квитки ще не в залишку, але вже в прогнозі грудня; у березні лишилось витратити 180 тисяч.
+    expect(result.balance).toBe(110_000)
+    expect(result.months[0]).toMatchObject({ planned: 120_000, goalPurchases: 0, endBalance: 300_000 })
+    expect(result.months[3]).toMatchObject({ planned: 430_000, goalPurchases: 180_000, endBalance: 210_000 })
+  })
+
+  it('закритий збір у прогнозі не стоїть', () => {
+    const closed = goal('trip', { targetAmount: 300_000, targetDate: '2027-03-20', closedDate: '2026-12-04' })
+    const result = forecast(input({ transactions: history(), planItems: [salary, rent], goals: [closed], goalEntries: saved }))
+    expect(result.months[3]).toMatchObject({ planned: 250_000, goalPurchases: 0, goalsSaved: 0, endBalance: 510_000 })
+    expect(result.months[0]).toMatchObject({ goalsSaved: 0, free: 420_000 })
   })
 })

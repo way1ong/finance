@@ -5,6 +5,8 @@ import {
   budgetId,
   type BalanceCheck,
   type Budget,
+  type Goal,
+  type GoalEntry,
   type Household,
   type Occurrence,
   type PlanItem,
@@ -84,6 +86,7 @@ export function tx(over: Partial<Transaction> = {}): Transaction {
     note: '',
     planItemId: null,
     dueDate: null,
+    goalId: null,
     ...over,
   }
 }
@@ -100,6 +103,25 @@ export function payment(item: PlanItem, dueDate: IsoDate, over: Partial<Transact
     dueDate,
     ...over,
   })
+}
+
+export function goal(id: string, over: Partial<Goal> = {}): Goal {
+  return {
+    ...sync(id),
+    name: id,
+    emoji: '✈️',
+    targetAmount: 600_000,
+    targetDate: '2027-06-10',
+    categoryId: 'preset.expense.leisure',
+    memberId: null,
+    closedDate: null,
+    ...over,
+  }
+}
+
+/** Внесок до збору (додатна сума) або повернення з нього (від'ємна). */
+export function goalEntry(goalId: string, date: IsoDate, amount: number, over: Partial<GoalEntry> = {}): GoalEntry {
+  return { ...sync(`e${++counter}`, `${date}T09:00:00.000Z`), goalId, date, amount, note: '', ...over }
 }
 
 export function check(date: IsoDate, amount: number, over: Partial<BalanceCheck> = {}): BalanceCheck {

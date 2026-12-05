@@ -8,8 +8,8 @@ const BADGE_MAX = 99
 
 export function TabBar({ active }: { active: Tab }) {
   const { t } = useI18n()
-  // Скільки планових платежів потребують уваги: прострочені, сьогоднішні й близькі.
-  const attention = usePlan()?.attention.length ?? 0
+  // Скільки платежів і зборів потребують уваги: прострочені, сьогоднішні й близькі.
+  const attention = usePlan()?.attentionCount ?? 0
   return (
     <nav className="tabbar" aria-label={t('app.name')}>
       {TABS.map((tab) => (

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { seedCategories } from './categories'
 import { prepareRestore } from './exchange'
 import { generateFakeData } from './fakeData'
+import { buildGoalIndex, goalState } from './goals'
 import {
   GROUP_CHOICES,
   MERGE_GROUPS,
@@ -28,6 +29,8 @@ import {
   type BalanceCheck,
   type Budget,
   type Category,
+  type Goal,
+  type GoalEntry,
   type Household,
   type Member,
   type Occurrence,
@@ -71,6 +74,7 @@ const tx = (id: string, rev: string, baseRev: string | null, over: Partial<Trans
   note: '',
   planItemId: null,
   dueDate: null,
+  goalId: null,
   ...over,
 })
 
@@ -149,6 +153,27 @@ const budget = (categoryId: string, rev: string, baseRev: string | null, amount 
   ...sync(budgetId(categoryId), rev, baseRev),
   categoryId,
   amounts: [{ fromMonth: '2026-10', amount }],
+})
+
+const goal = (id: string, rev: string, baseRev: string | null, over: Partial<Goal> = {}): Goal => ({
+  ...sync(id, rev, baseRev),
+  name: id,
+  emoji: '✈️',
+  targetAmount: 600_000,
+  targetDate: '2027-06-10',
+  categoryId: 'preset.expense.leisure',
+  memberId: null,
+  closedDate: null,
+  ...over,
+})
+
+const goalEntry = (id: string, goalId: string, rev: string, baseRev: string | null, over: Partial<GoalEntry> = {}): GoalEntry => ({
+  ...sync(id, rev, baseRev),
+  goalId,
+  date: '2026-12-02',
+  amount: 50_000,
+  note: '',
+  ...over,
 })
 
 const tables = (over: Partial<Tables> = {}): Tables => ({ ...emptyTables(), ...over })
@@ -675,6 +700,104 @@ describe('цілісність після злиття', () => {
     expect(result.revived).toBe(2)
   })
 
+  it('внесок і витрата зі збору тягнуть за собою збір, а він — свій тип і персонажа', () => {
+    const incoming = tables({
+      members: [member('eve', 'm1', null), member('unused', 'm2', null)],
+      categories: [category('travel', 'c1', null), category('other', 'c2', null)],
+      goals: [goal('trip', 'g1', null, { categoryId: 'travel', memberId: 'eve' }), goal('bike', 'g2', null, { categoryId: 'other' })],
+      goalEntries: [goalEntry('saved', 'trip', 'e1', null)],
+      transactions: [tx('tickets', 't1', null, { categoryId: 'travel', goalId: 'trip' })],
+    })
+    const plan = planMerge(tables(), incoming)
+    const key = (id: string) => plan.items.find((item) => item.incoming.id === id)!.key
+
+    // Прийнято лише внесок: без збору він нічого не означав би.
+    const entryOnly = resolveChoices(plan, pick(plan, (item) => (item.table === 'goalEntries' ? 'accept' : 'skip')))
+    expect(entryOnly.get(key('trip'))).toBe('accept')
+    expect(entryOnly.get(key('travel'))).toBe('accept')
+    expect(entryOnly.get(key('eve'))).toBe('accept')
+    expect(entryOnly.get(key('bike'))).toBe('skip')
+    expect(entryOnly.get(key('other'))).toBe('skip')
+    expect(entryOnly.get(key('tickets'))).toBe('skip')
+
+    // Прийнято лише витрату зі збору: збір приходить разом із нею, а внесок — ні.
+    const expenseOnly = resolveChoices(plan, pick(plan, (item) => (item.incoming.id === 'tickets' ? 'accept' : 'skip')))
+    expect(expenseOnly.get(key('trip'))).toBe('accept')
+    expect(expenseOnly.get(key('travel'))).toBe('accept')
+    expect(expenseOnly.get(key('saved'))).toBe('skip')
+
+    const result = applyMerge(tables(), incoming, pick(plan, (item) => (item.table === 'goalEntries' ? 'accept' : 'skip')), stamp())
+    expect(result.tables.goals.map((g) => g.id)).toEqual(['trip'])
+    expect(result.tables.goalEntries.map((e) => e.id)).toEqual(['saved'])
+    expect(result.tables.transactions).toEqual([])
+  })
+
+  it('тип і персонаж чинного збору повертаються в архів; закритий збір теж їх тримає, видалений — ні', () => {
+    const local = tables({
+      members: [member('eve', 'm0', 'm0'), member('guest', 'g0', 'g0')],
+      categories: [category('travel', 'c0', 'c0'), category('gone', 'x0', 'x0')],
+      goals: [
+        goal('trip', 'p1', null, { categoryId: 'travel', memberId: 'eve', closedDate: '2026-11-30' }),
+        goal('old', 'p2', null, { categoryId: 'gone', memberId: 'guest', deleted: true }),
+      ],
+    })
+    const theirs = tables({
+      members: [member('eve', 'm1', 'm0', { deleted: true }), member('guest', 'g1', 'g0', { deleted: true })],
+      categories: [category('travel', 'c1', 'c0', { deleted: true }), category('gone', 'x1', 'x0', { deleted: true })],
+    })
+    const result = applyMerge(local, theirs, acceptAll(planMerge(local, theirs)), stamp())
+    const state = (rows: readonly { id: string; deleted: boolean; archived: boolean }[]) =>
+      Object.fromEntries(rows.map((r) => [r.id, r.deleted ? 'deleted' : r.archived ? 'archived' : 'alive']))
+    expect(state(result.tables.categories)).toEqual({ travel: 'archived', gone: 'deleted' })
+    expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
+    expect(result.revived).toBe(2)
+  })
+
+  it('збір змінено на обох телефонах — конфлікт; внески з обох телефонів просто складаються', () => {
+    const local = tables({
+      goals: [goal('trip', 'a1', 'g0', { targetAmount: 700_000 })],
+      goalEntries: [goalEntry('mine', 'trip', 'e1', null)],
+    })
+    const theirs = tables({
+      goals: [goal('trip', 'b1', 'g0', { targetDate: '2027-07-01' })],
+      goalEntries: [goalEntry('theirs', 'trip', 'e2', null, { amount: 30_000 })],
+    })
+    const plan = planMerge(local, theirs)
+    expect(plan.items.map((item) => [item.table, item.group])).toEqual([
+      ['goals', 'conflict'],
+      ['goalEntries', 'new'],
+    ])
+    const conflict = plan.items[0]!
+    expect(conflict.diff).toEqual(['targetAmount', 'targetDate'])
+    expect(conflict.defaultChoice).toBeNull()
+
+    const kept = applyMerge(local, theirs, { ...acceptAll(plan), [conflict.key]: 'keep' }, stamp())
+    expect(kept.tables.goals).toHaveLength(1)
+    expect(kept.tables.goals[0]).toMatchObject({ targetAmount: 700_000, targetDate: '2027-06-10', baseRev: 'b1' })
+    expect(byId(kept.tables.goalEntries).map((e) => [e.id, e.amount])).toEqual([
+      ['mine', 50_000],
+      ['theirs', 30_000],
+    ])
+    const accepted = applyMerge(local, theirs, { ...acceptAll(plan), [conflict.key]: 'accept' }, stamp())
+    expect(accepted.tables.goals[0]).toMatchObject({ targetAmount: 600_000, targetDate: '2027-07-01', rev: 'b1', baseRev: 'b1' })
+  })
+
+  it('видалений на іншому телефоні внесок чекає підтвердження, а закриття збору — звичайна зміна', () => {
+    const local = tables({ goals: [goal('trip', 'g0', 'g0')], goalEntries: [goalEntry('saved', 'trip', 'e0', 'e0')] })
+    const theirs = tables({
+      goals: [goal('trip', 'g1', 'g0', { closedDate: '2026-12-04' })],
+      goalEntries: [goalEntry('saved', 'trip', 'e1', 'e0', { deleted: true })],
+    })
+    const plan = planMerge(local, theirs)
+    expect(plan.items.map((item) => [item.table, item.group, item.diff])).toEqual([
+      ['goals', 'changed', ['closedDate']],
+      ['goalEntries', 'deleted', ['deleted']],
+    ])
+    const result = applyMerge(local, theirs, acceptAll(plan), stamp())
+    expect(result.tables.goals[0]).toMatchObject({ closedDate: '2026-12-04' })
+    expect(result.tables.goalEntries[0]).toMatchObject({ deleted: true })
+  })
+
   it('той самий раз змінено на обох телефонах: один запис зі сталим id, а не два винятки', () => {
     const local = tables({ planItems: [planItem('rent', 'p0', 'p0')], occurrences: [occurrence('rent', '2027-01-01', 'a1', null)] })
     const same = tables({ planItems: [planItem('rent', 'p0', 'p0')], occurrences: [occurrence('rent', '2027-01-01', 'b1', null)] })
@@ -750,12 +873,25 @@ describe('обмін між двома телефонами', () => {
         note: '',
         planItemId: null,
         dueDate: null,
+        goalId: null,
         ...over,
       },
       stamp(phone.me),
     )
     phone.data = { ...phone.data, transactions: [...phone.data.transactions, record] }
     return record.id
+  }
+
+  const addEntry = (phone: Phone, goalId: string, amount: number, date = '2026-12-05'): string => {
+    const record = createRecord<GoalEntry>({ goalId, date, amount, note: '' }, stamp(phone.me))
+    phone.data = { ...phone.data, goalEntries: [...phone.data.goalEntries, record] }
+    return record.id
+  }
+  /** Стан збору без самого запису збору: `baseRev` у кожного телефона свій. */
+  const goalOn = (phone: Phone, goalId: string) => {
+    const index = buildGoalIndex(phone.data.goals, phone.data.goalEntries, phone.data.transactions)
+    const { goal: _goal, ...numbers } = goalState(index.goalById.get(goalId)!, index, phone.data.household[0]!.monthStarts, '2026-12-05')
+    return numbers
   }
 
   /** А веде облік; Б приєднався, відновивши файл А. */
@@ -807,6 +943,28 @@ describe('обмін між двома телефонами', () => {
     // Далі обмінюватися нема чим — у жоден бік.
     expect(planMerge(b.data, send(a)).items).toEqual([])
     expect(planMerge(a.data, send(b)).items).toEqual([])
+  })
+
+  it('збір на двох телефонах: внески й витрата зі збору сходяться, і стан збору однаковий', () => {
+    const { a, b } = pair()
+    const goalId = a.data.goals.find((g) => g.closedDate === null)!.id
+    const before = goalOn(a, goalId)
+    expect(goalOn(b, goalId)).toEqual(before)
+
+    addEntry(a, goalId, 40_000)
+    addEntry(b, goalId, 25_000, '2026-12-03')
+    addTx(b, { goalId, amount: 30_000, baseAmount: 30_000, categoryId: 'preset.expense.leisure', rhythm: 'oneoff', note: 'квитки' })
+
+    const onB = receive(b, send(a))
+    expect(onB.plan.items.map((item) => [item.table, item.group])).toEqual([['goalEntries', 'new']])
+    const onA = receive(a, send(b))
+    expect(onA.plan.items.map((item) => item.table).sort()).toEqual(['goalEntries', 'transactions'])
+
+    expect(content(a.data)).toEqual(content(b.data))
+    expect(goalOn(a, goalId)).toEqual(goalOn(b, goalId))
+    expect(goalOn(a, goalId)).toMatchObject({ saved: before.saved + 40_000 + 25_000 - 30_000, spent: before.spent + 30_000 })
+    // Третій обмін уже нічого не приносить.
+    expect(receive(b, send(a)).plan.items).toEqual([])
   })
 
   it('після повного обміну всі записи А мають baseRev, рівний rev', () => {

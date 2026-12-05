@@ -2,16 +2,20 @@ import { balanceOn, unrecordedEntries } from './balance'
 import { isVariableExpense, topLevelLimits } from './budgets'
 import { indexById, topLevelId } from './categories'
 import type { IsoDate } from './date'
+import { goalsMonth, type GoalState } from './goals'
 import type { BalanceCheck, Budget, Category, Household, Transaction } from './model'
 import { budgetMonthOf, budgetMonthRange, type MonthKey, type MonthStartRule } from './month'
 import { dataStart, fullMonths, monthsFrom } from './periods'
 import { openOccurrences, type PlanContext, type PlanIndex } from './plan'
-import { reserveFor, reserveShortfall, type ReserveRule } from './reserve'
+import { freeBalance, reserveFor, reserveShortfall, type ReserveRule } from './reserve'
+import { setAsideAtEnd } from './setAside'
 
 /**
  * Прогноз залишку по місяцях (розділ «Прогноз» у SPEC.md).
  * Поточний місяць — це залишок на сьогодні, ще не сплачені планові платежі й решта змінних витрат.
  * Майбутній місяць — планові надходження, усі планові платежі й звичні змінні витрати.
+ * Майбутня витрата збору стоїть у місяці дати збору; внески до зборів залишку не змінюють
+ * і зменшують лише вільний залишок.
  */
 
 /** Скільки місяців у прогнозі разом із поточним. */
@@ -30,6 +34,8 @@ export interface ForecastInput {
   budgets: readonly Budget[]
   index: PlanIndex
   ctx: PlanContext
+  /** Стани зборів на сьогодні; без них прогноз рахується так, ніби зборів немає. */
+  goals?: readonly GoalState[]
   today: IsoDate
   months?: number
 }
@@ -43,7 +49,10 @@ export interface ForecastMonth {
   startBalance: number
   /** Надходження, що ще очікуються: планові й уже внесені з майбутньою датою. */
   income: number
-  /** Планові й періодичні платежі, що ще не сплачені, і вже внесені незмінні витрати з майбутньою датою. */
+  /**
+   * Планові й періодичні платежі, що ще не сплачені, майбутні витрати зборів
+   * і вже внесені незмінні витрати з майбутньою датою.
+   */
   planned: number
   /** Змінні витрати, що ще очікуються. */
   variable: number
@@ -52,6 +61,14 @@ export interface ForecastMonth {
   reserve: number
   /** На скільки залишок на кінець місяця менший за резервний фонд; 0 — фонд цілий. */
   shortfall: number
+  /** Майбутні витрати зборів цього місяця; уже входять у `planned`. */
+  goalPurchases: number
+  /** Відкладено на періодичні платежі на кінець місяця, якщо все сплачувати вчасно. */
+  setAside: number
+  /** Відкладено у зборах на кінець місяця, якщо щомісяця відкладати мінімум. */
+  goalsSaved: number
+  /** Вільний залишок на кінець місяця: залишок без резервного фонду й відкладеного. */
+  free: number
 }
 
 /** Звідки взято змінні витрати майбутніх місяців. */
@@ -158,11 +175,13 @@ export function forecast(input: ForecastInput): Forecast {
     for (const [categoryId, usual] of baseFor(month)) variable += Math.max(0, usual - (done.get(categoryId) ?? 0))
     for (const amount of ahead.variable.values()) variable += amount
     const sums = planned.get(month)!
+    const goals = goalsMonth(input.goals ?? [], current, month)
     const income = sums.income + ahead.income
-    const fixed = sums.expense + ahead.fixed
+    const fixed = sums.expense + ahead.fixed + goals.purchases
     const startBalance = running
     running = startBalance + income - fixed - variable
     const reserve = reserveFor(month, input.reserveFund)
+    const setAside = setAsideAtEnd(index, ctx, month, today)
     const range = ranges.get(month)!
     return {
       month,
@@ -176,6 +195,10 @@ export function forecast(input: ForecastInput): Forecast {
       endBalance: running,
       reserve,
       shortfall: reserveShortfall(running, reserve),
+      goalPurchases: goals.purchases,
+      setAside,
+      goalsSaved: goals.savedAtEnd,
+      free: freeBalance(running, reserve, setAside + goals.savedAtEnd),
     }
   })
 

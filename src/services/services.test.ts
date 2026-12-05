@@ -33,6 +33,8 @@ import {
   NoRateError,
   addRate,
   deleteBalanceCheck,
+  deleteGoal,
+  deleteGoalEntry,
   deletePlanItem,
   deleteRate,
   deleteTransaction,
@@ -44,12 +46,16 @@ import {
   saveBalanceCheck,
   saveBudget,
   saveCategory,
+  saveGoal,
+  saveGoalEntry,
   saveMember,
   saveOccurrence,
   savePlanItem,
   saveTransaction,
+  setGoalClosed,
   setPlanItemActive,
   updateHousehold,
+  type GoalInput,
   type PlanItemInput,
   type TransactionInput,
 } from './store'
@@ -68,10 +74,16 @@ const fresh: FreshStart = {
   reserveFund: 0,
 }
 
-/** Таблиці такими, якими вони були у форматі 2 і в базі версії 3: без плану й лімітів, записи без платежів. */
+/** Таблиці такими, якими вони були у форматі 3 і в базі версії 4: без зборів, записи ще не знають про збір. */
+function toV3(tables: Tables): Record<string, unknown[]> {
+  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = tables
+  return { ...rest, transactions: transactions.map(({ goalId: _goal, ...t }) => t) }
+}
+
+/** Таблиці такими, якими вони були у форматі 2 і в базі версії 3: ще й без плану й лімітів, записи не позначені платежами. */
 function toV2(tables: Tables): Record<string, unknown[]> {
-  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = tables
-  return { ...rest, transactions: transactions.map((t) => ({ ...t, planItemId: null, dueDate: null })) }
+  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = toV3(tables)
+  return { ...rest, transactions: transactions!.map((t) => ({ ...(t as object), planItemId: null, dueDate: null })) }
 }
 
 /** Таблиці такими, якими вони були у форматі 1 і в базі версії 2: ще й без звірок і без резервного фонду. */
@@ -1101,8 +1113,9 @@ describe('оновлення бази з версії 2', () => {
     expect(household.updatedAt).toBe(fake.tables.household[0]!.updatedAt)
     expect(await upgraded.balanceChecks.count()).toBe(0)
     expect(await upgraded.transactions.count()).toBe(fake.tables.transactions.length)
-    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(v1.transactions![0])
+    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual({ ...(v1.transactions![0] as object), goalId: null })
     expect(await upgraded.planItems.count()).toBe(0)
+    expect(await upgraded.goals.count()).toBe(0)
     expect((await upgraded.local.get('wallpaper'))?.value).toEqual({ mode: 'all' })
 
     // Знімок для «скасувати відновлення» теж оновлено: він має повертатися в базу цієї версії.
@@ -1110,6 +1123,9 @@ describe('оновлення бази з версії 2', () => {
     expect(snapshot.tables.balanceChecks).toEqual([])
     expect(snapshot.tables.planItems).toEqual([])
     expect(snapshot.tables.budgets).toEqual([])
+    expect(snapshot.tables.goals).toEqual([])
+    expect(snapshot.tables.goalEntries).toEqual([])
+    expect(snapshot.tables.transactions.every((t) => t.goalId === null)).toBe(true)
     expect(snapshot.tables.household[0]!.reserveFund).toEqual([])
     expect(snapshot.tables.transactions).toHaveLength(fake.tables.transactions.length)
 
@@ -1231,7 +1247,7 @@ describe('оновлення бази з версії 3', () => {
     expect(await upgraded.occurrences.count()).toBe(0)
     expect(await upgraded.budgets.count()).toBe(0)
     expect(await upgraded.transactions.count()).toBe(fake.tables.transactions.length)
-    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual(v2.transactions![0])
+    expect(await upgraded.transactions.get(fake.tables.transactions[0]!.id)).toEqual({ ...(v2.transactions![0] as object), goalId: null })
     expect(await upgraded.household.get(HOUSEHOLD_ID)).toEqual(fake.tables.household[0])
     expect(await upgraded.balanceChecks.count()).toBe(fake.tables.balanceChecks.length)
 
@@ -1251,6 +1267,224 @@ describe('оновлення бази з версії 3', () => {
 
     expect(await checkMigration('0.5.0', name)).toBeNull()
     await Dexie.delete(name)
+  })
+})
+
+describe('оновлення бази з версії 4', () => {
+  const name = 'finance-upgrade-v4-test'
+  const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+  const v3 = toV3(fake.tables)
+
+  /** База такою, якою її створював випуск 0.5.0. */
+  async function seedV4(options: { snapshot?: boolean } = {}) {
+    await Dexie.delete(name)
+    const old = new Dexie(name)
+    old.version(1).stores({ local: 'key', wallpapers: 'id' })
+    old.version(2).stores({
+      members: 'id',
+      categories: 'id',
+      transactions: 'id, date, createdAt',
+      rates: 'id',
+      household: 'id',
+      snapshots: 'key',
+    })
+    old.version(3).stores({ balanceChecks: 'id, date' })
+    old.version(4).stores({ planItems: 'id', occurrences: 'id', budgets: 'id', transactions: 'id, date, createdAt, planItemId' })
+    await old.open()
+    for (const [table, rows] of Object.entries(v3)) await old.table(table).bulkPut(rows)
+    await old.table('local').bulkPut([
+      { key: 'deviceId', value: 'device-old' },
+      { key: 'memberId', value: fake.meId },
+      { key: 'language', value: 'uk' },
+    ])
+    if (options.snapshot) {
+      await old.table('snapshots').put({ key: 'lastImport', takenAt: '2026-12-01T10:00:00.000Z', tables: v3, memberId: null, importHistory: {} })
+    }
+    old.close()
+  }
+
+  it('пропонує копію у форматі 3 з усіма даними; сама перевірка базу не змінює', async () => {
+    await seedV4()
+    const pending = await checkMigration('0.6.0', name, new Date(2026, 11, 5, 15, 42))
+    expect(pending?.from).toBe(4)
+    const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; tables: Record<string, unknown[]> }
+    expect(raw.formatVersion).toBe(3)
+    expect(Object.keys(raw.tables).sort()).toEqual([
+      'balanceChecks',
+      'budgets',
+      'categories',
+      'household',
+      'members',
+      'occurrences',
+      'planItems',
+      'rates',
+      'transactions',
+    ])
+    expect(raw.tables.planItems).toHaveLength(fake.tables.planItems.length)
+    expect(raw.tables.transactions![0]).not.toHaveProperty('goalId')
+
+    // Копію відкриє і ця версія застосунку.
+    const parsed = parseExport(pending!.copy.text)
+    expect(parsed.ok && parsed.file.tables.transactions.length).toBe(fake.tables.transactions.length)
+    expect(parsed.ok && parsed.file.tables.goals).toEqual([])
+
+    const peek = new Dexie(name)
+    await peek.open()
+    expect(peek.verno).toBe(4)
+    peek.close()
+    await Dexie.delete(name)
+  })
+
+  it('оновлення додає порожні таблиці зборів і поле goalId; версії записів не змінюються', async () => {
+    await seedV4({ snapshot: true })
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    expect(await upgraded.goals.count()).toBe(0)
+    expect(await upgraded.goalEntries.count()).toBe(0)
+    const before = v3.transactions as { id: string; rev: string }[]
+    const after = await upgraded.transactions.toArray()
+    expect(after).toHaveLength(before.length)
+    expect(after.every((t) => t.goalId === null)).toBe(true)
+    const revs = new Map(before.map((t) => [t.id, t.rev]))
+    expect(after.every((t) => t.rev === revs.get(t.id))).toBe(true)
+    expect(await upgraded.planItems.count()).toBe(fake.tables.planItems.length)
+    expect(await upgraded.budgets.count()).toBe(fake.tables.budgets.length)
+    expect(await upgraded.household.get(HOUSEHOLD_ID)).toEqual(fake.tables.household[0])
+
+    // Знімок для «скасувати імпорт» теж має збори: він повертається в базу цієї версії.
+    const snapshot = (await upgraded.snapshots.get('lastImport'))!
+    expect(snapshot.tables.goals).toEqual([])
+    expect(snapshot.tables.goalEntries).toEqual([])
+    expect(snapshot.tables.transactions.every((t) => t.goalId === null)).toBe(true)
+
+    // Пошук витрат зі зборів: записи без збору в індекс не потрапляють, оплати за планом знаходяться, як і раніше.
+    expect(await upgraded.transactions.orderBy('goalId').count()).toBe(0)
+    expect(await upgraded.transactions.orderBy('planItemId').count()).toBe(
+      fake.tables.transactions.filter((t) => t.planItemId !== null).length,
+    )
+    const spent = { ...fake.tables.transactions[0]!, id: 'spent-1', goalId: 'goal-1' }
+    await upgraded.transactions.put(spent)
+    expect(await upgraded.transactions.orderBy('goalId').toArray()).toEqual([spent])
+    upgraded.close()
+
+    expect(await checkMigration('0.6.0', name)).toBeNull()
+    await Dexie.delete(name)
+  })
+})
+
+describe('збори', () => {
+  beforeEach(() => startFresh(fresh))
+
+  const trip = (over: Partial<GoalInput> = {}): GoalInput => ({
+    name: '  Подорож  ',
+    emoji: '✈️',
+    targetAmount: 600_000,
+    targetDate: '2099-06-10',
+    categoryId: 'preset.expense.leisure',
+    memberId: null,
+    ...over,
+  })
+
+  it('новий збір: назва без пробілів, позначка «хто вніс», збір діє', async () => {
+    const meId = await getLocal<string>('memberId')
+    const id = await saveGoal(trip())
+    expect((await db.goals.get(id))!).toMatchObject({
+      name: 'Подорож',
+      targetAmount: 600_000,
+      targetDate: '2099-06-10',
+      closedDate: null,
+      createdBy: meId,
+      deleted: false,
+    })
+    await saveGoal(trip({ targetDate: '2099-09-10' }), id)
+    expect((await db.goals.get(id))!.targetDate).toBe('2099-09-10')
+    await expect(saveGoal(trip({ targetAmount: 0 }))).rejects.toThrow()
+    await expect(saveGoal(trip({ name: ' ' }))).rejects.toThrow()
+    await expect(saveGoal(trip(), 'missing')).rejects.toThrow()
+    expect(await db.goals.count()).toBe(1)
+  })
+
+  it('внесок і повернення — не записи: залишок не змінюється', async () => {
+    const id = await saveGoal(trip())
+    const household = (await db.household.get(HOUSEHOLD_ID))!
+    const balance = async () => balanceOn(household, await db.transactions.toArray(), await db.balanceChecks.toArray(), isoOf(new Date()))
+    const before = await balance()
+    const entry = await saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 200_000, note: ' премія ' })
+    await saveGoalEntry({ goalId: id, date: '2026-12-06', amount: -50_000, note: '' })
+    expect(await balance()).toBe(before)
+    expect(await db.transactions.count()).toBe(0)
+    expect((await db.goalEntries.get(entry))!).toMatchObject({ goalId: id, amount: 200_000, note: 'премія' })
+    await saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 150_000, note: '' }, entry)
+    expect((await db.goalEntries.get(entry))!.amount).toBe(150_000)
+    await deleteGoalEntry(entry)
+    expect((await db.goalEntries.get(entry))!.deleted).toBe(true)
+    await expect(saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 0, note: '' })).rejects.toThrow()
+    await expect(saveGoalEntry({ goalId: 'missing', date: '2026-12-05', amount: 100, note: '' })).rejects.toThrow()
+  })
+
+  it('витрата зі збору — звичайний запис із goalId; надходження збором не позначається', async () => {
+    const id = await saveGoal(trip())
+    const txId = await saveTransaction(expense({ amount: 150_000, rhythm: 'oneoff', goalId: id }))
+    expect((await db.transactions.get(txId))!.goalId).toBe(id)
+    // Правка без поля збору зв'язку не чіпає.
+    await saveTransaction(expense({ amount: 151_000, rhythm: 'oneoff' }), txId)
+    expect((await db.transactions.get(txId))!).toMatchObject({ amount: 151_000, goalId: id })
+    expect((await db.transactions.orderBy('goalId').toArray()).map((t) => t.id)).toEqual([txId])
+    await saveTransaction(expense({ amount: 151_000, rhythm: 'oneoff', goalId: null }), txId)
+    expect((await db.transactions.get(txId))!.goalId).toBeNull()
+    const income = await saveTransaction({ ...expense({ goalId: id }), kind: 'income', categoryId: 'preset.income.salary' })
+    expect((await db.transactions.get(income))!.goalId).toBeNull()
+    // Запис без збору в індекс не потрапляє.
+    await saveTransaction(expense())
+    expect(await db.transactions.orderBy('goalId').count()).toBe(0)
+  })
+
+  it('завершити й відкрити знову; прибраний збір лишається з позначкою, а його витрати — записами', async () => {
+    const id = await saveGoal(trip())
+    await saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 100_000, note: '' })
+    const txId = await saveTransaction(expense({ goalId: id }))
+    await setGoalClosed(id, true)
+    const closed = (await db.goals.get(id))!
+    expect(closed.closedDate).toBe(isoOf(new Date()))
+    // Повторне завершення нічого не змінює.
+    await setGoalClosed(id, true)
+    expect((await db.goals.get(id))!.rev).toBe(closed.rev)
+    await setGoalClosed(id, false)
+    expect((await db.goals.get(id))!.closedDate).toBeNull()
+
+    await deleteGoal(id)
+    expect((await db.goals.get(id))!.deleted).toBe(true)
+    expect((await db.transactions.get(txId))!.deleted).toBe(false)
+    expect(await db.goalEntries.count()).toBe(1)
+    await expect(saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 100, note: '' })).rejects.toThrow()
+  })
+
+  it('тип і персонаж зі збором не видаляються, а йдуть в архів', async () => {
+    const cat = (await db.members.toArray()).find((m) => m.name === 'Мурчик')!
+    await saveGoal(trip({ name: 'Операція', categoryId: 'preset.expense.pets.vet', memberId: cat.id }))
+    expect(await removeMember(cat.id)).toBe('archive')
+    const plan = await removeCategory('preset.expense.pets')
+    expect(plan.archive.sort()).toEqual(['preset.expense.pets', 'preset.expense.pets.vet'])
+    expect(plan.remove).toContain('preset.expense.pets.petfood')
+  })
+
+  it('збори, внески й витрати зі зборів ідуть у файл обміну й повертаються з нього', async () => {
+    const id = await saveGoal(trip())
+    await saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 200_000, note: '' })
+    await saveTransaction(expense({ goalId: id }))
+    const before = await readTables()
+    const check = checkImport((await prepareExport('0.6.0')).text)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    expect(check.file.formatVersion).toBe(4)
+    expect(check.file.tables.goals).toEqual(before.goals)
+    await wipe()
+    await restoreFromFile(check.file)
+    const after = await readTables()
+    expect(after.goals.map((r) => r.id)).toEqual([id])
+    expect(after.goalEntries).toHaveLength(1)
+    expect(after.transactions[0]!.goalId).toBe(id)
   })
 })
 

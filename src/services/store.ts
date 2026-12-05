@@ -17,6 +17,8 @@ import {
   type BalanceCheck,
   type Budget,
   type Category,
+  type Goal,
+  type GoalEntry,
   type Household,
   type Kind,
   type Member,
@@ -68,6 +70,11 @@ export interface TransactionInput {
    */
   planItemId?: string | null
   dueDate?: IsoDate | null
+  /**
+   * Збір, із якого зроблено витрату; `null` знімає зв'язок. Якщо поля не передано, зв'язок лишається.
+   * Надходження зі збору не буває.
+   */
+  goalId?: string | null
 }
 
 /** Для валюти ще немає курсу: суму нема чим перерахувати в базову. */
@@ -104,14 +111,15 @@ export async function saveTransaction(input: TransactionInput, id?: string, opti
       baseAmount = base.baseAmount
     }
 
-    const { planItemId, dueDate, ...fields } = input
+    const { planItemId, dueDate, goalId, ...fields } = input
     const link =
       planItemId === undefined
         ? { planItemId: existing?.planItemId ?? null, dueDate: existing?.dueDate ?? null }
         : planItemId && dueDate
           ? { planItemId, dueDate }
           : { planItemId: null, dueDate: null }
-    const data = { ...fields, ...link, note: fields.note.trim(), baseAmount }
+    const goal = goalId === undefined ? (existing?.goalId ?? null) : goalId
+    const data = { ...fields, ...link, goalId: fields.kind === 'expense' ? goal : null, note: fields.note.trim(), baseAmount }
     const record = existing ? updateRecord(existing, data, stamp) : createRecord<Transaction>(data, stamp)
     await db.transactions.put(checked('transactions', record))
     return record.id
@@ -287,6 +295,86 @@ export async function saveBudget(categoryId: string, amount: number, fromMonth: 
   })
 }
 
+/* ---------- Збори ---------- */
+
+export interface GoalInput {
+  name: string
+  emoji: string
+  /** Сума збору в мінімальних одиницях базової валюти. */
+  targetAmount: number
+  targetDate: IsoDate
+  /** Тип майбутньої витрати. */
+  categoryId: string
+  memberId: string | null
+}
+
+/** Створює або змінює збір. Закритий збір лишається закритим: відкриває його `setGoalClosed`. */
+export async function saveGoal(input: GoalInput, id?: string): Promise<string> {
+  const stamp = await currentStamp()
+  return db.transaction('rw', db.goals, async () => {
+    const existing = id ? await db.goals.get(id) : undefined
+    if (id && !existing) throw new Error(`goal ${id} not found`)
+    const data = { ...input, name: input.name.trim(), emoji: input.emoji.trim() }
+    const record = existing ? updateRecord(existing, data, stamp) : createRecord<Goal>({ ...data, closedDate: null }, stamp)
+    await db.goals.put(checked('goals', record))
+    return record.id
+  })
+}
+
+/**
+ * Завершує збір або відкриває його знову. У закритому зборі відкладеного немає: решта повертається
+ * у вільний залишок, а майбутня витрата зникає з плану. Внески лишаються в історії.
+ */
+export async function setGoalClosed(id: string, closed: boolean): Promise<void> {
+  const stamp = await currentStamp()
+  const today = isoOf(new Date(stamp.now))
+  await db.transaction('rw', db.goals, async () => {
+    const existing = await db.goals.get(id)
+    if (!existing || existing.deleted || (existing.closedDate !== null) === closed) return
+    await db.goals.put(checked('goals', updateRecord(existing, { closedDate: closed ? today : null }, stamp)))
+  })
+}
+
+/** Прибирає збір разом з історією внесків. Записи витрат лишаються звичайними записами. */
+export async function deleteGoal(id: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.goals, async () => {
+    const existing = await db.goals.get(id)
+    if (existing) await db.goals.put(deleteRecord(existing, stamp))
+  })
+}
+
+export interface GoalEntryInput {
+  goalId: string
+  date: IsoDate
+  /** Зі знаком: додатне — відкладено, від'ємне — забрано. */
+  amount: number
+  note: string
+}
+
+/** Додає або змінює внесок до збору чи повернення з нього. Залишку це не змінює. */
+export async function saveGoalEntry(input: GoalEntryInput, id?: string): Promise<string> {
+  const stamp = await currentStamp()
+  return db.transaction('rw', db.goals, db.goalEntries, async () => {
+    const goal = await db.goals.get(input.goalId)
+    if (!goal || goal.deleted) throw new Error(`goal ${input.goalId} not found`)
+    const existing = id ? await db.goalEntries.get(id) : undefined
+    if (id && !existing) throw new Error(`goal entry ${id} not found`)
+    const data = { ...input, note: input.note.trim() }
+    const record = existing ? updateRecord(existing, data, stamp) : createRecord<GoalEntry>(data, stamp)
+    await db.goalEntries.put(checked('goalEntries', record))
+    return record.id
+  })
+}
+
+export async function deleteGoalEntry(id: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.goalEntries, async () => {
+    const existing = await db.goalEntries.get(id)
+    if (existing) await db.goalEntries.put(deleteRecord(existing, stamp))
+  })
+}
+
 /** Поточний бюджетний місяць за годинником телефона й спільними налаштуваннями. */
 export async function currentBudgetMonth(): Promise<MonthKey> {
   const household = await db.household.get(HOUSEHOLD_ID)
@@ -366,9 +454,9 @@ export async function saveMember(input: MemberInput, id?: string): Promise<strin
   })
 }
 
-/** Чи є записи або планові платежі, що посилаються на персонажа: як на власника або як на автора. */
+/** Чи є записи, планові платежі або збори, що посилаються на персонажа: як на власника або як на автора. */
 async function isMemberUsed(id: string): Promise<boolean> {
-  const all = [...(await db.transactions.toArray()), ...(await db.planItems.toArray())]
+  const all = [...(await db.transactions.toArray()), ...(await db.planItems.toArray()), ...(await db.goals.toArray())]
   return (
     usedIds(all).members.has(id) || all.some((t) => !t.deleted && (t.createdBy === id || t.updatedBy === id))
   )
@@ -380,7 +468,7 @@ async function isMemberUsed(id: string): Promise<boolean> {
  */
 export async function removeMember(id: string): Promise<'archive' | 'remove'> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.members, db.transactions, db.planItems, db.categories, async () => {
+  return db.transaction('rw', db.members, db.transactions, db.planItems, db.goals, db.categories, async () => {
     const member = await db.members.get(id)
     if (!member) throw new Error(`member ${id} not found`)
     const action = memberRemoval(await isMemberUsed(id))
@@ -452,14 +540,18 @@ export async function saveCategory(input: CategoryInput, id?: string): Promise<s
 }
 
 /**
- * Прибирає тип: без записів і планових платежів — позначка `deleted`, з ними — архів
+ * Прибирає тип: без записів, планових платежів і зборів — позначка `deleted`, з ними — архів
  * (разом із підтипами за тим самим правилом).
  */
 export async function removeCategory(id: string): Promise<RemovalPlan> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.categories, db.transactions, db.planItems, async () => {
+  return db.transaction('rw', db.categories, db.transactions, db.planItems, db.goals, async () => {
     const all = await db.categories.toArray()
-    const used = usedIds([...(await db.transactions.toArray()), ...(await db.planItems.toArray())]).categories
+    const used = usedIds([
+      ...(await db.transactions.toArray()),
+      ...(await db.planItems.toArray()),
+      ...(await db.goals.toArray()),
+    ]).categories
     const plan = planRemoval(all, used, id)
     const byId = new Map(all.map((c) => [c.id, c]))
     const changed: Category[] = []

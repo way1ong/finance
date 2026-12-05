@@ -40,6 +40,7 @@ const tx = (over: Partial<Transaction>): Transaction => {
     note: '',
     planItemId: null,
     dueDate: null,
+    goalId: null,
     ...over,
   }
 }

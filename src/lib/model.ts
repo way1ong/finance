@@ -79,6 +79,8 @@ export interface Transaction extends SyncFields {
   planItemId: string | null
   /** Дата платежу за розкладом (ключ разу), а не день, коли заплачено: той стоїть у `date`. */
   dueDate: IsoDate | null
+  /** Збір, із якого зроблено цю витрату: вона зменшує відкладене у зборі на свою суму. */
+  goalId: string | null
 }
 
 export const SCHEDULE_UNITS = ['once', 'week', 'month', 'year'] as const
@@ -145,6 +147,34 @@ export interface Budget extends SyncFields {
   amounts: AmountRule[]
 }
 
+/**
+ * Збір: мета із сумою й датою, на яку відкладають частинами. Відкладені гроші лишаються
+ * в залишку й лише перестають бути вільними; розрахунки — у `goals.ts`.
+ */
+export interface Goal extends SyncFields {
+  name: string
+  emoji: string
+  /** Сума збору в мінімальних одиницях базової валюти; більша за нуль. */
+  targetAmount: number
+  /** День, до якого треба зібрати: з нього рахується мінімум на місяць. */
+  targetDate: IsoDate
+  /** Тип майбутньої витрати. */
+  categoryId: string
+  /** Чий збір; `null` — «Спільне». */
+  memberId: string | null
+  /** День, коли збір закрито; `null` — збір діє. */
+  closedDate: IsoDate | null
+}
+
+/** Внесок до збору або повернення з нього. Це не витрата: залишку він не змінює. */
+export interface GoalEntry extends SyncFields {
+  goalId: string
+  date: IsoDate
+  /** Зі знаком, у мінімальних одиницях базової валюти: додатне — відкладено, від'ємне — забрано. */
+  amount: number
+  note: string
+}
+
 /** Курс валюти, введений вручну: діє з `fromDate` до наступного запису цієї валюти. */
 export interface Rate extends SyncFields {
   currency: string
@@ -190,6 +220,8 @@ export interface Tables {
   planItems: PlanItem[]
   occurrences: Occurrence[]
   budgets: Budget[]
+  goals: Goal[]
+  goalEntries: GoalEntry[]
   rates: Rate[]
   balanceChecks: BalanceCheck[]
   household: Household[]
@@ -202,6 +234,8 @@ export const TABLE_NAMES = [
   'planItems',
   'occurrences',
   'budgets',
+  'goals',
+  'goalEntries',
   'rates',
   'balanceChecks',
   'household',

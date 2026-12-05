@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { setAmountFrom } from './amounts'
+import { buildGoalIndex, goalStates } from './goals'
 import { FIRST_MONTH } from './month'
 import {
   attentionOf,
@@ -18,7 +19,7 @@ import {
   upcoming,
   type PlanContext,
 } from './plan'
-import { exception, monthly, payment, plainContext as ctx, planItem, rate, tx } from './testkit'
+import { exception, goal, goalEntry, monthly, payment, plainContext as ctx, planItem, rate, tx } from './testkit'
 
 // 5 грудня 2026 — субота.
 const today = '2026-12-05'
@@ -335,7 +336,48 @@ describe('календар', () => {
   })
 
   it('без платежів нічого не підсвічується', () => {
-    expect(planCalendar(buildPlanIndex([], [], []), ctx, ['2027-01'], today)).toEqual([{ month: '2027-01', expense: 0, income: 0, open: 0, heavy: false }])
+    expect(planCalendar(buildPlanIndex([], [], []), ctx, ['2027-01'], today)).toEqual([
+      { month: '2027-01', expense: 0, income: 0, open: 0, saving: 0, total: 0, heavy: false },
+    ])
+  })
+
+  it('відкладування у збори додаються до суми місяця, а майбутня витрата збору вдруге не рахується', () => {
+    const flat = planItem('flat', { amount: 200_000, schedule: monthly('2026-01-10') })
+    const index = buildPlanIndex([flat], [], [])
+    // 400 000 до 20 березня: грудень, січень, лютий і березень по 100 000; у грудні 40 000 уже відкладено.
+    const trip = goal('trip', { targetAmount: 400_000, targetDate: '2027-03-20' })
+    const goals = goalStates(buildGoalIndex([trip], [goalEntry('trip', '2026-12-02', 40_000)], []), ctx.monthStarts, today)
+    const rows = planCalendar(index, ctx, ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04'], today, goals)
+    expect(rows.map((row) => [row.month, row.expense, row.saving, row.total, row.heavy])).toEqual([
+      ['2026-12', 200_000, 100_000, 300_000, false],
+      ['2027-01', 200_000, 100_000, 300_000, false],
+      ['2027-02', 200_000, 100_000, 300_000, false],
+      // Сама покупка на 400 000 стоїть у березні, але вона вже зібрана внесками попередніх місяців.
+      ['2027-03', 200_000, 100_000, 300_000, false],
+      ['2027-04', 200_000, 0, 200_000, false],
+    ])
+  })
+
+  it('місяць може стати важким через відкладування у збір', () => {
+    const flat = planItem('flat', { amount: 200_000, schedule: monthly('2026-01-10') })
+    const index = buildPlanIndex([flat], [], [])
+    const months = ['2026-12', '2027-01', '2027-02', '2027-03']
+    expect(planCalendar(index, ctx, months, today).some((row) => row.heavy)).toBe(false)
+    // Збір до 20 грудня: усі 500 000 треба відкласти цього місяця.
+    const goals = goalStates(buildGoalIndex([goal('car', { targetAmount: 500_000, targetDate: '2026-12-20' })], [], []), ctx.monthStarts, today)
+    const rows = planCalendar(index, ctx, months, today, goals)
+    expect(rows.map((row) => [row.total, row.heavy])).toEqual([
+      [700_000, true],
+      [200_000, false],
+      [200_000, false],
+      [200_000, false],
+    ])
+  })
+
+  it('закритий збір у календар нічого не додає', () => {
+    const closed = goal('trip', { targetAmount: 400_000, targetDate: '2027-03-20', closedDate: '2026-12-01' })
+    const goals = goalStates(buildGoalIndex([closed], [], []), ctx.monthStarts, today)
+    expect(planCalendar(buildPlanIndex([], [], []), ctx, ['2026-12', '2027-01'], today, goals).map((row) => row.total)).toEqual([0, 0])
   })
 })
 

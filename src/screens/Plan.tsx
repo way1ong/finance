@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { Fragment, useMemo, type ReactNode } from 'react'
 import { useI18n } from '../app/i18n'
 import { useForecast, usePlan } from '../app/plan'
 import { useFormat } from '../app/queries'
@@ -11,11 +11,13 @@ import { MonthNav } from '../components/MonthNav'
 import { OccurrenceList } from '../components/OccurrenceList'
 import { Page, Section } from '../components/Page'
 import { PlanTabs } from '../components/PlanTabs'
-import { shortMonth } from '../lib/format'
+import { shortDate, shortMonth } from '../lib/format'
+import { DEFAULT_GOAL_EMOJI, goalMonthLines } from '../lib/goals'
 import { parseMonthKey } from '../lib/month'
 import { monthsFrom } from '../lib/periods'
 import { monthOccurrences, planCalendar } from '../lib/plan'
 import { ForecastScreen } from './Forecast'
+import { GoalFormScreen, GoalScreen, GoalsScreen } from './Goals'
 import { LimitFormScreen, LimitsScreen } from './Limits'
 import { PlanItemFormScreen } from './PlanItemForm'
 import { PlanItemsScreen } from './PlanItems'
@@ -23,15 +25,22 @@ import { PlanItemsScreen } from './PlanItems'
 /** Скільки місяців показує календар платежів, разом із поточним. */
 const CALENDAR_MONTHS = 12
 
-/** Екран вкладки «План» за рештою шляху: `plan/items`, `plan/item/<id>`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`. */
+/**
+ * Екран вкладки «План» за рештою шляху: `plan/items`, `plan/item/<id>`, `plan/goals`, `plan/goal/<id>`,
+ * `plan/goal/<id>/edit`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`.
+ */
 export function planScreen({ rest, query }: Route): ReactNode {
-  const [section, item] = rest
+  const [section, item, sub] = rest
   const id = item === 'new' ? undefined : item
   switch (section) {
     case 'items':
       return <PlanItemsScreen />
     case 'item':
       return <PlanItemFormScreen id={id} query={query} />
+    case 'goals':
+      return <GoalsScreen />
+    case 'goal':
+      return id && sub !== 'edit' ? <GoalScreen id={id} /> : <GoalFormScreen id={id} />
     case 'limits':
       return <LimitsScreen />
     case 'limit':
@@ -55,9 +64,10 @@ function PlanCalendarScreen() {
   const view = useMemo(() => {
     if (!plan) return null
     return {
-      calendar: planCalendar(plan.index, plan.ctx, monthsFrom(current, CALENDAR_MONTHS), today),
-      sums: planCalendar(plan.index, plan.ctx, [month], today)[0]!,
+      calendar: planCalendar(plan.index, plan.ctx, monthsFrom(current, CALENDAR_MONTHS), today, plan.goals),
+      sums: planCalendar(plan.index, plan.ctx, [month], today, plan.goals)[0]!,
       list: monthOccurrences(plan.index, plan.ctx, month, today),
+      goals: goalMonthLines(plan.goals, current, month),
     }
   }, [plan, current, month, today])
 
@@ -71,7 +81,7 @@ function PlanCalendarScreen() {
     <Page header={<MonthNav />}>
       <PlanTabs active="calendar" />
 
-      {plan.items.length === 0 ? (
+      {plan.items.length === 0 && plan.goals.every((state) => state.closed) ? (
         <div className="card empty">
           <p>{t('plan.empty')}</p>
           <button type="button" className="button" onClick={() => navigate('plan/item/new')}>
@@ -93,13 +103,13 @@ function PlanCalendarScreen() {
                   onClick={() => setMonth(cell.month)}
                 >
                   <span className="plan-month-name">{shortMonth(cell.month, locale, baseYear)}</span>
-                  <strong>{fmt.money(cell.expense)}</strong>
+                  <strong>{fmt.money(cell.total)}</strong>
                 </button>
               ))}
             </div>
           </Section>
 
-          {view.list.length === 0 && (
+          {view.list.length === 0 && view.goals.length === 0 && (
             <div className="card empty">
               <p>{t('plan.monthEmpty')}</p>
             </div>
@@ -114,6 +124,55 @@ function PlanCalendarScreen() {
           {payments.length > 0 && (
             <Section title={t('plan.payments')} action={<span className="section-sum">{fmt.money(view.sums.expense)}</span>}>
               <OccurrenceList occurrences={payments} />
+            </Section>
+          )}
+
+          {view.goals.length > 0 && (
+            <Section
+              title={t('plan.goals')}
+              action={view.sums.saving > 0 ? <span className="section-sum">{fmt.money(view.sums.saving)}</span> : undefined}
+              hint={t('plan.goalsHint')}
+            >
+              {view.goals.map((line) => {
+                const { goal } = line.state
+                const open = () => navigate(`plan/goal/${goal.id}`)
+                return (
+                  <Fragment key={goal.id}>
+                    {line.saving && (
+                      <button type="button" className="tx-row plan-row" onClick={open}>
+                        <span className="tx-emoji">{goal.emoji || DEFAULT_GOAL_EMOJI}</span>
+                        <span className="tx-main">
+                          <span className="tx-title">{goal.name}</span>
+                          <span className="tx-sub">
+                            {line.state.late
+                              ? t('plan.goalSaveLate')
+                              : !line.collected
+                                ? t('plan.goalSaveMin')
+                                : line.toSave > 0
+                                  ? t('plan.goalSaveOf', { saved: fmt.money(line.collected), minimum: fmt.money(line.collected + line.toSave) })
+                                  : t('plan.goalSaveDone', { saved: fmt.money(line.collected) })}
+                          </span>
+                        </span>
+                        <span className="tx-amount">
+                          <span>{fmt.money(line.toSave)}</span>
+                        </span>
+                      </button>
+                    )}
+                    {line.purchase > 0 && (
+                      <button type="button" className="tx-row plan-row" onClick={open}>
+                        <span className="tx-emoji">{goal.emoji || DEFAULT_GOAL_EMOJI}</span>
+                        <span className="tx-main">
+                          <span className="tx-title">{goal.name}</span>
+                          <span className="tx-sub">{t('plan.goalPurchase', { date: shortDate(goal.targetDate, locale, today) })}</span>
+                        </span>
+                        <span className="tx-amount expense">
+                          <span>{fmt.money(-line.purchase)}</span>
+                        </span>
+                      </button>
+                    )}
+                  </Fragment>
+                )
+              })}
             </Section>
           )}
         </>

@@ -8,6 +8,8 @@ import {
   occurrenceId,
   type BalanceCheck,
   type Budget,
+  type Goal,
+  type GoalEntry,
   type Household,
   type Kind,
   type Member,
@@ -236,6 +238,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
         note,
         planItemId: link?.plan.id ?? null,
         dueDate: link?.due ?? null,
+        goalId: null,
       },
       stampAt(pick(adults), `${date}T${time}.000Z`),
     )
@@ -331,6 +334,82 @@ export function generateFakeData(options: FakeOptions): FakeData {
     if (month === 1 || month === 8) add(anyDay(), 'expense', 'other', 'oneoff', 150_000, eve.id, 'переказ бабусі', 'UAH')
   }
 
+  /* ---------- Збори ---------- */
+  // Свій генератор випадкових чисел: збори не зсувають числа, з яких складаються записи й план.
+  const goalRandom = mulberry32(seed ^ 0x2f6b9d31)
+  const goalHex = (n: number) => Array.from({ length: n }, () => '0123456789abcdef'[Math.floor(goalRandom() * 16)]).join('')
+  const goalStamp = (by: string, now: string): Stamp => ({
+    by,
+    now,
+    uid: () => `${goalHex(8)}-${goalHex(4)}-4${goalHex(3)}-a${goalHex(3)}-${goalHex(12)}`,
+    rev: () => goalHex(12),
+  })
+  const goals: Goal[] = []
+  const goalEntries: GoalEntry[] = []
+  const nowIndex = months - 1
+  const inHistory = (date: IsoDate) => date <= today && date >= startDate
+  const goal = (
+    name: string,
+    emoji: string,
+    targetAmount: number,
+    targetDate: IsoDate,
+    presetKey: string,
+    created: IsoDate,
+    by: string,
+    extra: Partial<Pick<Goal, 'memberId' | 'closedDate'>> = {},
+  ): Goal => {
+    const record = createRecord<Goal>(
+      { name, emoji, targetAmount, targetDate, categoryId: presetId(`expense.${presetKey}`), memberId: null, closedDate: null, ...extra },
+      goalStamp(by, `${created}T19:10:00.000Z`),
+    )
+    goals.push(record)
+    return record
+  }
+  /** Внесок до збору: не раніше, ніж збір створено, і лише в межах історії. */
+  const save = (target: Goal, date: IsoDate, amount: number, by: string) => {
+    if (!inHistory(date) || `${date}T19:30:00.000Z` < target.createdAt) return
+    goalEntries.push(createRecord<GoalEntry>({ goalId: target.id, date, amount, note: '' }, goalStamp(by, `${date}T19:30:00.000Z`)))
+  }
+  /** Витрата зі збору: звичайний запис, позначений збором. */
+  const spend = (target: Goal, date: IsoDate, amount: number, note: string, by: string) => {
+    if (!inHistory(date)) return
+    transactions.push(
+      createRecord<Transaction>(
+        {
+          date,
+          kind: 'expense',
+          amount,
+          currency: DEFAULT_BASE_CURRENCY,
+          baseAmount: amount,
+          categoryId: target.categoryId,
+          rhythm: 'oneoff',
+          memberId: target.memberId,
+          note,
+          planItemId: null,
+          dueDate: null,
+          goalId: target.id,
+        },
+        goalStamp(by, `${date}T18:20:00.000Z`),
+      ),
+    )
+  }
+  // Чинний збір: відпустка за пів року. Відкладають три місяці, у поточному місяці ще ні.
+  const tripCreated = nowIndex >= 3 ? dayIn(nowIndex - 3, 6) : startDate
+  const trip = goal('Відпустка на морі', '🏖️', 880_000, dayIn(nowIndex + 6, 20), 'leisure', tripCreated, adam.id)
+  save(trip, dayIn(nowIndex - 3, 12), 130_000, adam.id)
+  save(trip, dayIn(nowIndex - 2, 11), 100_000, eve.id)
+  save(trip, dayIn(nowIndex - 1, 14), 90_000, adam.id)
+  spend(trip, dayIn(nowIndex - 1, 22), 80_000, 'аванс за готель', eve.id)
+  // Закритий збір: ноутбук, на який відкладали чотири місяці й купили.
+  if (months >= 10) {
+    const laptop = goal('Ноутбук Маркові', '💻', 320_000, dayIn(5, 28), 'other', dayIn(1, 9), eve.id, {
+      memberId: marko.id,
+      closedDate: dayIn(5, 18),
+    })
+    for (let i = 1; i <= 4; i++) save(laptop, dayIn(i, 12 + i), 80_000, i % 2 ? eve.id : adam.id)
+    spend(laptop, dayIn(5, 17), 315_000, 'ноутбук', eve.id)
+  }
+
   transactions.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
 
   /* ---------- Звірки залишку ---------- */
@@ -391,6 +470,8 @@ export function generateFakeData(options: FakeOptions): FakeData {
       planItems: Object.values(plans),
       occurrences,
       budgets,
+      goals,
+      goalEntries,
       rates,
       balanceChecks,
       household: [household],

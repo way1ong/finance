@@ -164,6 +164,7 @@ export function toEntries(items: readonly Unrecorded[], baseCurrency: string): T
       note: check.note,
       planItemId: null,
       dueDate: null,
+      goalId: null,
     }))
 }
 

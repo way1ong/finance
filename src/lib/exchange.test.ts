@@ -13,6 +13,7 @@ import {
   serializeExport,
   upgradeTablesToV2,
   upgradeTablesToV3,
+  upgradeTablesToV4,
   type ExportFile,
 } from './exchange'
 import { generateFakeData } from './fakeData'
@@ -29,11 +30,20 @@ const file = buildExport(data.tables, meta)
 const clone = (): ExportFile => JSON.parse(serializeExport(file)) as ExportFile
 const parse = (value: unknown) => parseExport(typeof value === 'string' ? value : JSON.stringify(value))
 
-/** Таблиці такими, якими вони були у форматі 2: без плану й лімітів, записи ще не позначені платежами. */
-function toV2(tables: Tables): Record<string, unknown[]> {
-  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = tables
-  return { ...rest, transactions: transactions.map((t) => ({ ...t, planItemId: null, dueDate: null })) }
+/** Таблиці такими, якими вони були у форматі 3: без зборів, записи ще не знають про збір. */
+function toV3(tables: Tables): Record<string, unknown[]> {
+  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = tables
+  return { ...rest, transactions: transactions.map(({ goalId: _goal, ...t }) => t) }
 }
+
+/** Таблиці такими, якими вони були у форматі 2: ще й без плану й лімітів, записи не позначені платежами. */
+function toV2(tables: Tables): Record<string, unknown[]> {
+  const { planItems: _items, occurrences: _occurrences, budgets: _budgets, transactions, ...rest } = toV3(tables)
+  return { ...rest, transactions: transactions!.map((t) => ({ ...(t as object), planItemId: null, dueDate: null })) }
+}
+
+/** Записи старого файлу такими, якими їх бачить ця версія: жоден не є витратою зі збору. */
+const withoutGoal = (rows: unknown[] | undefined) => (rows ?? []).map((t) => ({ ...(t as object), goalId: null }))
 
 /** Таблиці такими, якими вони були у форматі 1: ще й без звірок і без резервного фонду. */
 function toV1(tables: Tables): Record<string, unknown[]> {
@@ -166,6 +176,89 @@ describe('parseExport', () => {
   })
 })
 
+describe('файл формату 3', () => {
+  const old = buildLegacyExport(toV3(data.tables), 3, meta)
+
+  it('вигадані дані мають збори, внески й витрати зі зборів', () => {
+    expect(data.tables.goals.length).toBeGreaterThan(0)
+    expect(data.tables.goalEntries.length).toBeGreaterThan(0)
+    expect(data.tables.transactions.some((t) => t.goalId !== null)).toBe(true)
+  })
+
+  it('копія перед оновленням не має зборів, а записи — поля goalId', () => {
+    expect(old.formatVersion).toBe(3)
+    expect(Object.keys(old.tables).sort()).toEqual([
+      'balanceChecks',
+      'budgets',
+      'categories',
+      'household',
+      'members',
+      'occurrences',
+      'planItems',
+      'rates',
+      'transactions',
+    ])
+    expect(old.tables.transactions![0]).not.toHaveProperty('goalId')
+  })
+
+  it('відкривається: зборів немає, записи не є витратами зі зборів і не отримують нової версії', () => {
+    const result = parse(old)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(result.file.tables.goals).toEqual([])
+    expect(result.file.tables.goalEntries).toEqual([])
+    expect(result.file.tables.transactions.every((t) => t.goalId === null)).toBe(true)
+    expect(result.file.tables.transactions).toEqual(withoutGoal(old.tables.transactions))
+    expect(result.file.tables.transactions.map((t) => t.rev)).toEqual(data.tables.transactions.map((t) => t.rev))
+    expect(result.file.tables.planItems).toEqual(data.tables.planItems)
+    expect(result.file.tables.budgets).toEqual(data.tables.budgets)
+  })
+
+  it('файл формату 4 без таблиць зборів чи без goalId не добудовується', () => {
+    expect(parse({ ...old, formatVersion: 4 }).ok).toBe(false)
+    const noField = { ...file, tables: { ...file.tables, transactions: old.tables.transactions } }
+    const result = parse(noField)
+    expect(!result.ok && result.reason).toBe('invalid')
+  })
+
+  it('upgradeTablesToV4 не чіпає вже оновлених записів і чужих значень', () => {
+    const upgraded = upgradeTablesToV4(data.tables as unknown as Record<string, unknown>)
+    expect(upgraded.goals).toBe(data.tables.goals)
+    expect(upgraded.goalEntries).toBe(data.tables.goalEntries)
+    expect(upgraded.transactions).toEqual(data.tables.transactions)
+    expect(upgradeTablesToV4({ transactions: 'x' })).toEqual({ transactions: 'x', goals: [], goalEntries: [] })
+    expect(upgradeTablesToV4({ transactions: [null, { id: 'a' }] })).toEqual({
+      transactions: [null, { id: 'a', goalId: null }],
+      goals: [],
+      goalEntries: [],
+    })
+  })
+})
+
+describe('збори у файлі', () => {
+  it('сума збору має бути більшою за нуль, а внесок — не нульовим', () => {
+    const zeroGoal = clone()
+    zeroGoal.tables.goals[0]!.targetAmount = 0
+    expect(parse(zeroGoal).ok).toBe(false)
+    const zeroEntry = clone()
+    zeroEntry.tables.goalEntries[0]!.amount = 0
+    expect(parse(zeroEntry).ok).toBe(false)
+    const negative = clone()
+    negative.tables.goalEntries[0]!.amount = -500
+    expect(parse(negative).ok).toBe(true)
+  })
+
+  it('дата збору й дата закриття — календарні дати', () => {
+    const bad = clone()
+    bad.tables.goals[0]!.targetDate = '2027-02-30'
+    expect(parse(bad).ok).toBe(false)
+    const closed = clone()
+    closed.tables.goals[0]!.closedDate = '2026-12-01'
+    expect(parse(closed).ok).toBe(true)
+  })
+})
+
 describe('файл формату 2', () => {
   const old = buildLegacyExport(toV2(data.tables), 2, meta)
 
@@ -182,7 +275,7 @@ describe('файл формату 2', () => {
     expect(result.file.tables.planItems).toEqual([])
     expect(result.file.tables.occurrences).toEqual([])
     expect(result.file.tables.budgets).toEqual([])
-    expect(result.file.tables.transactions).toEqual(old.tables.transactions)
+    expect(result.file.tables.transactions).toEqual(withoutGoal(old.tables.transactions))
     expect(result.file.tables.balanceChecks).toEqual(data.tables.balanceChecks)
     expect(result.file.tables.household).toEqual(data.tables.household)
   })
@@ -221,7 +314,7 @@ describe('файл формату 1', () => {
     expect(result.file.tables.balanceChecks).toEqual([])
     expect(result.file.tables.planItems).toEqual([])
     expect(result.file.tables.household[0]!.reserveFund).toEqual([])
-    expect(result.file.tables.transactions).toEqual(old.tables.transactions)
+    expect(result.file.tables.transactions).toEqual(withoutGoal(old.tables.transactions))
     expect(result.file.tables.members).toEqual(data.tables.members)
     // Версія запису налаштувань не змінюється: на обох телефонах перетворення однакове.
     expect(result.file.tables.household[0]!.rev).toBe(data.tables.household[0]!.rev)

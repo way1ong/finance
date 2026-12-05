@@ -4,6 +4,7 @@ import { budgetLines } from './budgets'
 import { buildExport, parseExport, serializeExport } from './exchange'
 import { generateFakeData } from './fakeData'
 import { forecast } from './forecast'
+import { buildGoalIndex, goalStates, goalsSaved } from './goals'
 import { RHYTHMS, budgetId, occurrenceId } from './model'
 import { addMonths, budgetMonthOf, budgetMonthRange } from './month'
 import { buildPlanIndex, monthOccurrences, needsAttention, nextIncome, type PlanContext } from './plan'
@@ -257,5 +258,86 @@ describe('вигаданий план', () => {
     expect(result.basisMonths).toEqual(['2026-09', '2026-10', '2026-11'])
     expect(result.months[0]).toMatchObject({ month: '2026-12', isCurrent: true, startBalance: result.balance })
     for (const row of result.months) expect(Number.isInteger(row.endBalance)).toBe(true)
+  })
+})
+
+describe('вигадані збори', () => {
+  const { goals, goalEntries, planItems, occurrences, transactions, categories, members, household, rates, balanceChecks, budgets } = data.tables
+  const home = household[0]!
+  const states = goalStates(buildGoalIndex(goals, goalEntries, transactions), home.monthStarts, today)
+
+  it('є чинний збір із внесками й витратою та закритий збір', () => {
+    expect(states.map((state) => [state.goal.name, state.closed])).toEqual([
+      ['Відпустка на морі', false],
+      ['Ноутбук Маркові', true],
+    ])
+    // 880 000 до 20 червня: відкладено 320 000, з них 80 000 уже пішло на аванс за готель.
+    expect(states[0]).toMatchObject({
+      saved: 240_000,
+      spent: 80_000,
+      toSpend: 800_000,
+      toCollect: 560_000,
+      targetMonth: '2027-06',
+      monthsLeft: 7,
+      minimum: 80_000,
+      collectedThisMonth: 0,
+      toSaveNow: 80_000,
+      late: false,
+    })
+    expect(states[1]).toMatchObject({ saved: 0, spent: 315_000, toSaveNow: 0 })
+    expect(goalsSaved(states)).toBe(240_000)
+  })
+
+  it('внески, збори й витрати зі зборів посилаються лише на наявні записи', () => {
+    const categoryIds = new Set(categories.filter((c) => c.kind === 'expense').map((c) => c.id))
+    const memberIds = new Set(members.map((m) => m.id))
+    const goalIds = new Set(goals.map((g) => g.id))
+    for (const g of goals) {
+      expect(categoryIds.has(g.categoryId)).toBe(true)
+      expect(g.memberId === null || memberIds.has(g.memberId)).toBe(true)
+      expect(Number.isInteger(g.targetAmount) && g.targetAmount > 0).toBe(true)
+    }
+    expect(goalEntries.length).toBeGreaterThan(5)
+    for (const entry of goalEntries) {
+      expect(goalIds.has(entry.goalId)).toBe(true)
+      expect(entry.date <= today).toBe(true)
+      expect(Number.isInteger(entry.amount) && entry.amount !== 0).toBe(true)
+      expect(memberIds.has(entry.createdBy!)).toBe(true)
+    }
+    const fromGoals = transactions.filter((t) => t.goalId !== null)
+    expect(fromGoals.map((t) => t.note).sort()).toEqual(['аванс за готель', 'ноутбук'])
+    for (const t of fromGoals) {
+      expect(goalIds.has(t.goalId!)).toBe(true)
+      expect(t).toMatchObject({ kind: 'expense', rhythm: 'oneoff', planItemId: null })
+    }
+  })
+
+  it('відкладене у зборах зменшує вільний залишок, а не залишок', () => {
+    const ctx: PlanContext = { monthStarts: home.monthStarts, rates, baseCurrency: home.baseCurrency }
+    const index = buildPlanIndex(planItems, occurrences, transactions)
+    // Залишок рахується лише із записів і звірок: внески до зборів у нього не входять.
+    const balance = balanceOn(home, transactions, balanceChecks, today)
+    const setAside = setAsideTotal(setAsideLines(index, ctx, today))
+    const state = reserveState(balance, reserveFor('2026-12', home.reserveFund), setAside + goalsSaved(states))
+    expect(state.free).toBe(balance - 500_000 - setAside - 240_000)
+    expect(state.kind).toBe('ok')
+
+    const result = forecast({
+      household: home,
+      monthStarts: home.monthStarts,
+      reserveFund: home.reserveFund,
+      transactions,
+      checks: balanceChecks,
+      categories,
+      budgets,
+      index,
+      ctx,
+      goals: states,
+      today,
+    })
+    // Покупка стоїть у червні й забирає відкладене: 240 000 і сім мінімумів по 80 000.
+    expect(result.months.map((row) => row.goalPurchases)).toEqual([0, 0, 0, 0, 0, 0, 800_000, 0, 0, 0, 0, 0])
+    expect(result.months.slice(0, 8).map((row) => row.goalsSaved)).toEqual([320_000, 400_000, 480_000, 560_000, 640_000, 720_000, 0, 0])
+    for (const row of result.months) expect(row.free).toBe(row.endBalance - row.reserve - row.setAside - row.goalsSaved)
   })
 })

@@ -1,7 +1,7 @@
-import type { IsoDate } from './date'
+import { addDays, type IsoDate } from './date'
 import type { PlanItem } from './model'
-import { addMonths, budgetMonthOf, budgetMonthRange, diffMonths } from './month'
-import { nextOpen, openOf, type PlanContext, type PlanIndex, type PlanOccurrence } from './plan'
+import { addMonths, budgetMonthOf, budgetMonthRange, diffMonths, type MonthKey } from './month'
+import { isOpen, nextOpen, occurrencesOf, openOf, type PlanContext, type PlanIndex, type PlanOccurrence } from './plan'
 import { canSetAside, periodMonths } from './schedule'
 
 /**
@@ -62,4 +62,26 @@ export function setAsideLines(index: PlanIndex, ctx: PlanContext, today: IsoDate
 /** Сума відкладеного на всі платежі. */
 export function setAsideTotal(lines: readonly SetAsideLine[]): number {
   return lines.reduce((sum, line) => sum + line.amount, 0)
+}
+
+/**
+ * Скільки буде відкладено на платежі на кінець бюджетного місяця `month`, поточного чи майбутнього,
+ * якщо все, що чекає оплати до кінця цього місяця, сплатять вчасно. Для прогнозу вільного залишку.
+ */
+export function setAsideAtEnd(index: PlanIndex, ctx: PlanContext, month: MonthKey, today: IsoDate): number {
+  const from = addDays(budgetMonthRange(month, ctx.monthStarts).to, 1)
+  let total = 0
+  for (const item of index.items) {
+    if (!item.active || !item.setAside || !canSetAside(item.kind, item.schedule)) continue
+    const period = periodMonths(item.schedule)
+    if (!period) continue
+    const to = budgetMonthRange(addMonths(month, period - 1), ctx.monthStarts).to
+    if (to < from) continue
+    for (const occurrence of occurrencesOf(item, index, ctx, from, to, today)) {
+      if (!isOpen(occurrence)) continue
+      const left = diffMonths(month, budgetMonthOf(occurrence.date, ctx.monthStarts))
+      total += setAsideFor(occurrence.baseAmount ?? 0, period, left)
+    }
+  }
+  return total
 }

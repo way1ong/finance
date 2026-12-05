@@ -2383,3 +2383,116 @@ html.has-wallpaper .merge-item .segmented {
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Збори ---------- */
+
+/* Збір у списку: кольоровий край, як у платежів, що потребують уваги. */
+.goal-row {
+  --edge: transparent;
+  box-shadow: inset 4px 0 0 var(--edge);
+}
+
+.goal-row + .goal-row {
+  box-shadow:
+    inset 4px 0 0 var(--edge),
+    inset 0 1px 0 var(--line);
+}
+
+.goal-row.tone-overdue {
+  --edge: var(--danger);
+}
+
+.goal-row.tone-soon {
+  --edge: var(--warning);
+}
+
+.goal-row .row-trailing {
+  padding-right: 12px;
+}
+
+.goal-row .bar-row {
+  align-items: flex-start;
+}
+
+/* У розділі «Збори» рядок широкий: кнопка «Відкласти» стоїть під текстом, а не тисне його збоку. */
+.goal-row-detailed {
+  flex-direction: column;
+}
+
+.goal-row-detailed > .row {
+  flex: none;
+}
+
+.goal-row-detailed .row-trailing {
+  justify-content: flex-end;
+  padding: 0 16px 12px;
+}
+
+/* Кнопка під текстом попередження: довгому тексту не тісно. */
+.callout-main > .button {
+  margin-top: 10px;
+}
+
+/* Шапка збору: емодзі й поступ. */
+.goal-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 14px 16px;
+}
+
+.goal-emoji {
+  flex: none;
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.goal-head-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.goal-head-main .row-detail {
+  margin-top: 6px;
+}
+
+.goal-head-main .bar-head > span:first-child {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Підпис під числом плитки: скільки місяців лишилось до дати збору. */
+.metric-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.metric-note.neg {
+  color: var(--danger);
+}
+
+.form-actions.goal-actions {
+  margin-top: 0;
+}
+
+/* Поля у вікні внеску. */
+.dialog-fields {
+  margin-top: 12px;
+}
+
+html.has-wallpaper .dialog .form-fields:not(.in-card) {
+  padding: 0;
+}
+
+.dialog .amount-note {
+  margin-top: 12px;
+  text-align: left;
+}
+
+.dialog-delete {
+  width: 100%;
+  margin-top: 10px;
+}

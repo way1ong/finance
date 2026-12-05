@@ -1,9 +1,11 @@
 import Dexie, { type EntityTable } from 'dexie'
-import { upgradeTablesToV2, upgradeTablesToV3 } from '../lib/exchange'
+import { upgradeTablesToV2, upgradeTablesToV3, upgradeTablesToV4 } from '../lib/exchange'
 import type {
   BalanceCheck,
   Budget,
   Category,
+  Goal,
+  GoalEntry,
   Household,
   Member,
   Occurrence,
@@ -26,6 +28,8 @@ import type {
  * Версія 4 (етап 3): таблиці плану (`planItems`, `occurrences`, `budgets`) і пошук записів
  *   за плановим платежем. Перехід 3 → 4 наявних записів не змінює, лише додає порожні таблиці;
  *   копію перед ним застосунок пропонує так само.
+ * Версія 5 (етап 3.1): таблиці зборів (`goals`, `goalEntries`) і поле `goalId` у записах.
+ *   Перехід 4 → 5 дописує наявним записам `goalId: null`, не змінюючи їх версії `rev`.
  *
  * Кожна наступна версія, що змінює наявні записи, додає свій рядок у `LEGACY`
  * у `services/migration.ts`, щоб копію перед оновленням було з чого зібрати.
@@ -76,7 +80,7 @@ export interface Snapshot {
 }
 
 export const DB_NAME = 'finance'
-export const DB_VERSION = 4
+export const DB_VERSION = 5
 
 export class FinanceDb extends Dexie {
   local!: EntityTable<LocalSetting, 'key'>
@@ -87,6 +91,8 @@ export class FinanceDb extends Dexie {
   planItems!: EntityTable<PlanItem, 'id'>
   occurrences!: EntityTable<Occurrence, 'id'>
   budgets!: EntityTable<Budget, 'id'>
+  goals!: EntityTable<Goal, 'id'>
+  goalEntries!: EntityTable<GoalEntry, 'id'>
   rates!: EntityTable<Rate, 'id'>
   balanceChecks!: EntityTable<BalanceCheck, 'id'>
   household!: EntityTable<Household, 'id'>
@@ -123,7 +129,7 @@ export class FinanceDb extends Dexie {
             row.tables = upgradeTablesToV2(row.tables)
           })
       })
-    this.version(DB_VERSION)
+    this.version(4)
       .stores({
         planItems: 'id',
         occurrences: 'id',
@@ -137,6 +143,28 @@ export class FinanceDb extends Dexie {
           .toCollection()
           .modify((row) => {
             row.tables = upgradeTablesToV3(row.tables)
+          })
+      })
+    this.version(DB_VERSION)
+      .stores({
+        goals: 'id',
+        goalEntries: 'id',
+        // Як і з плановим платежем: в індекс `goalId` потрапляють лише витрати зі зборів.
+        transactions: 'id, date, createdAt, planItemId, goalId',
+      })
+      .upgrade(async (tx) => {
+        // Те саме перетворення, що й для файлу формату 3: жоден запис іще не є витратою зі збору.
+        await tx
+          .table<Record<string, unknown>>('transactions')
+          .toCollection()
+          .modify((row) => {
+            if (row.goalId === undefined) row.goalId = null
+          })
+        await tx
+          .table<{ tables: Record<string, unknown> }>('snapshots')
+          .toCollection()
+          .modify((row) => {
+            row.tables = upgradeTablesToV4(row.tables)
           })
       })
   }

@@ -56,6 +56,13 @@ export function ForecastScreen() {
                 <small>{t('forecast.variable')}</small>
               </span>
             </div>
+            {row.goalPurchases > 0 && (
+              <span className="row-detail">{t('forecast.goalPurchase', { amount: fmt.money(row.goalPurchases) })}</span>
+            )}
+            {/* Вільний залишок відрізняється від залишку, лише коли є фонд або відкладене. */}
+            {(row.reserve > 0 || row.setAside > 0 || row.goalsSaved > 0) && (
+              <span className={`row-detail${row.free < 0 ? ' neg' : ''}`}>{t('forecast.free', { amount: fmt.money(row.free) })}</span>
+            )}
             {row.shortfall > 0 && <span className="row-detail neg">{t('forecast.short', { amount: fmt.money(row.shortfall) })}</span>}
           </div>
         ))}

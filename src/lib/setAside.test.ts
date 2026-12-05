@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FIRST_MONTH } from './month'
 import { buildPlanIndex, type PlanContext } from './plan'
-import { setAsideFor, setAsideLines, setAsideTotal } from './setAside'
+import { setAsideAtEnd, setAsideFor, setAsideLines, setAsideTotal } from './setAside'
 import { exception, payment, plainContext as ctx, planItem } from './testkit'
 
 const yearly = (anchorDate: string, every = 1) => ({ unit: 'year' as const, every, anchorDate, weekendShift: 'none' as const })
@@ -121,5 +121,70 @@ describe('відкладено на платежі', () => {
       ['Страховка авто', 88_500],
     ])
     expect(setAsideTotal(lines)).toBe(143_500)
+  })
+})
+
+describe('відкладено на платежі на кінець місяця', () => {
+  const insurance = planItem('insurance', {
+    name: 'Страховка авто',
+    amount: 118_000,
+    rhythm: 'periodic',
+    schedule: yearly('2026-03-14'),
+    setAside: true,
+    startDate: '2026-03-15',
+  })
+  const today = '2026-12-05'
+
+  it('частки ростуть щомісяця, а в місяці платежу відкладене йде на сплату', () => {
+    const index = buildPlanIndex([insurance], [], [])
+    const atEnd = (month: string) => setAsideAtEnd(index, ctx, month, today)
+    // Кінець поточного місяця: стільки ж, скільки сьогодні.
+    expect(atEnd('2026-12')).toBe(setAsideTotal(setAsideLines(index, ctx, today)))
+    expect(atEnd('2026-12')).toBe(88_500)
+    expect(atEnd('2027-01')).toBe(98_333)
+    expect(atEnd('2027-02')).toBe(108_167)
+    // У березні платіж сплачено; до наступного 12 місяців, тож відкладеного ще немає.
+    expect(atEnd('2027-03')).toBe(0)
+    expect(atEnd('2027-04')).toBe(9_833)
+    expect(atEnd('2028-02')).toBe(108_167)
+  })
+
+  it('те, що чекає оплати до кінця місяця, вважається сплаченим', () => {
+    const index = buildPlanIndex([insurance], [], [])
+    // Квітень 2027-го, березневий платіж прострочено: сьогодні він відкладений повністю, на кінець місяця — вже ні.
+    expect(setAsideTotal(setAsideLines(index, ctx, '2027-04-10'))).toBe(118_000 + 9_833)
+    expect(setAsideAtEnd(index, ctx, '2027-04', '2027-04-10')).toBe(9_833)
+    // Березень, до платежу ще тиждень: сьогодні відкладено всю суму, на кінець місяця її сплачено.
+    expect(setAsideTotal(setAsideLines(index, ctx, '2027-03-07'))).toBe(118_000)
+    expect(setAsideAtEnd(index, ctx, '2027-03', '2027-03-07')).toBe(0)
+  })
+
+  it('пропущений і сплачений наперед раз нічого не відкладають', () => {
+    const skipped = buildPlanIndex([insurance], [exception('insurance', '2027-03-14', { skipped: true })], [])
+    expect(setAsideAtEnd(skipped, ctx, '2026-12', today)).toBe(0)
+    const paidAhead = buildPlanIndex([insurance], [], [payment(insurance, '2027-03-14', { date: '2026-12-01' })])
+    expect(setAsideAtEnd(paidAhead, ctx, '2026-12', today)).toBe(0)
+    // Після пропуску чи ранньої сплати відлік іде до наступного разу, у березні 2028-го.
+    expect(setAsideAtEnd(paidAhead, ctx, '2027-04', today)).toBe(9_833)
+  })
+
+  it('кілька платежів складаються; вимкнені, призупинені й щомісячні не рахуються', () => {
+    const tax = planItem('tax', { name: 'Податок', amount: 60_000, rhythm: 'periodic', schedule: yearly('2026-01-20'), setAside: true, startDate: '2026-01-21' })
+    const off = { ...insurance, id: 'off', setAside: false }
+    const paused = { ...insurance, id: 'paused', active: false }
+    const monthlyItem = planItem('m', { setAside: true })
+    const index = buildPlanIndex([insurance, tax, off, paused, monthlyItem], [], [])
+    // Грудень: страховка 88 500 і податок 55 000; у січні податок сплачено, страховка росте.
+    expect(setAsideAtEnd(index, ctx, '2026-12', today)).toBe(143_500)
+    expect(setAsideAtEnd(index, ctx, '2027-01', today)).toBe(98_333)
+    expect(setAsideAtEnd(index, ctx, '2027-02', today)).toBe(108_167 + 5_000)
+  })
+
+  it('місяці рахуються бюджетні', () => {
+    // Бюджетний місяць із 10-го: бюджетний листопад закінчується 9 грудня.
+    const shifted: PlanContext = { ...ctx, monthStarts: [{ fromMonth: FIRST_MONTH, day: 10 }] }
+    const index = buildPlanIndex([insurance], [], [])
+    expect(setAsideAtEnd(index, shifted, '2026-11', today)).toBe(78_667)
+    expect(setAsideAtEnd(index, shifted, '2026-12', today)).toBe(88_500)
   })
 })

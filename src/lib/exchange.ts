@@ -13,6 +13,8 @@ import {
   type BalanceCheck,
   type Budget,
   type Category,
+  type Goal,
+  type GoalEntry,
   type Household,
   type Member,
   type Occurrence,
@@ -38,9 +40,10 @@ export const EXPORT_FORMAT = 'finance.way1ong.eu'
  * Версії формату:
  * 1 (етап 1) — `members`, `categories`, `transactions`, `rates`, `household`;
  * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`;
- * 3 (етап 3) — таблиці `planItems`, `occurrences`, `budgets`.
+ * 3 (етап 3) — таблиці `planItems`, `occurrences`, `budgets`;
+ * 4 (етап 3.1) — таблиці `goals`, `goalEntries` і поле `transactions.goalId`.
  */
-export const FORMAT_VERSION = 3
+export const FORMAT_VERSION = 4
 
 /** Обмеження довжини тексту: ті самі діють у формах. */
 export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
@@ -99,6 +102,7 @@ const transaction: z.ZodType<Transaction> = z.object({
   note: text(LIMITS.note),
   planItemId: id.nullable(),
   dueDate: isoDate.nullable(),
+  goalId: id.nullable(),
 })
 
 const rate: z.ZodType<Rate> = z.object({
@@ -157,6 +161,25 @@ const budget: z.ZodType<Budget> = z
   })
   .refine((row) => row.id === budgetId(row.categoryId), 'id must be budget:<categoryId>')
 
+const goal: z.ZodType<Goal> = z.object({
+  ...sync,
+  name: text(LIMITS.name).min(1),
+  emoji: text(LIMITS.emoji),
+  targetAmount: z.int().positive(),
+  targetDate: isoDate,
+  categoryId: id,
+  memberId: id.nullable(),
+  closedDate: isoDate.nullable(),
+})
+
+const goalEntry: z.ZodType<GoalEntry> = z.object({
+  ...sync,
+  goalId: id,
+  date: isoDate,
+  amount: z.int().refine((value) => value !== 0, 'must not be zero'),
+  note: text(LIMITS.note),
+})
+
 const balanceCheck: z.ZodType<BalanceCheck> = z.object({
   ...sync,
   date: isoDate,
@@ -185,6 +208,8 @@ const tables: z.ZodType<Tables> = z.object({
   planItems: uniqueIds(planItem),
   occurrences: uniqueIds(occurrence),
   budgets: uniqueIds(budget),
+  goals: uniqueIds(goal),
+  goalEntries: uniqueIds(goalEntry),
   rates: uniqueIds(rate),
   balanceChecks: uniqueIds(balanceCheck),
   household: z.array(household).max(1),
@@ -198,6 +223,8 @@ export const RECORD_SCHEMAS = {
   planItems: planItem,
   occurrences: occurrence,
   budgets: budget,
+  goals: goal,
+  goalEntries: goalEntry,
   rates: rate,
   balanceChecks: balanceCheck,
   household,
@@ -310,6 +337,17 @@ export function upgradeTablesToV3(tables: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Таблиці формату 3 у форматі 4: зборів іще не було, і жоден запис не є витратою зі збору.
+ * Записи не отримують нової версії `rev`: обидва телефони роблять те саме перетворення.
+ */
+export function upgradeTablesToV4(tables: Record<string, unknown>): Record<string, unknown> {
+  const transactions = Array.isArray(tables.transactions)
+    ? tables.transactions.map((row: unknown) => (isObject(row) && row.goalId === undefined ? { ...row, goalId: null } : row))
+    : tables.transactions
+  return { ...tables, transactions, goals: tables.goals ?? [], goalEntries: tables.goalEntries ?? [] }
+}
+
+/**
  * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
  * `if (version < N) { … }`.
  */
@@ -318,6 +356,7 @@ function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   let tables = raw.tables
   if (version < 2 && isObject(tables)) tables = upgradeTablesToV2(tables)
   if (version < 3 && isObject(tables)) tables = upgradeTablesToV3(tables)
+  if (version < 4 && isObject(tables)) tables = upgradeTablesToV4(tables)
   return { ...raw, tables }
 }
 

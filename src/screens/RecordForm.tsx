@@ -20,6 +20,7 @@ import { buildTree } from '../lib/categories'
 import { addDays, isIsoDate, type IsoDate } from '../lib/date'
 import { LIMITS } from '../lib/exchange'
 import { dateTime, formatRate, shortDate } from '../lib/format'
+import { DEFAULT_GOAL_EMOJI } from '../lib/goals'
 import { selectableMembers } from '../lib/members'
 import { KINDS, RHYTHMS, type Category, type Kind, type Rhythm, type Transaction } from '../lib/model'
 import { currencySymbol, decimalsOf, normalizeRate } from '../lib/money'
@@ -44,7 +45,8 @@ interface PlanLink {
 
 /**
  * З чим форма відкривається: наявний запис, оплата планового платежу (`?plan=<id>&due=<дата>`,
- * усе підставлено з плану, дата — сьогодні) або порожній новий запис.
+ * усе підставлено з плану, дата — сьогодні), витрата зі збору (`?goal=<id>`: тип і персонаж збору)
+ * або порожній новий запис.
  */
 function startValues(existing: Transaction | null, query: Record<string, string>, plan: Plan, baseCurrency: string, today: IsoDate) {
   if (existing) {
@@ -58,6 +60,7 @@ function startValues(existing: Transaction | null, query: Record<string, string>
       rhythm: existing.rhythm,
       note: existing.note,
       link: existing.planItemId && existing.dueDate ? ({ planItemId: existing.planItemId, dueDate: existing.dueDate } as PlanLink) : null,
+      goalId: existing.goalId,
     }
   }
   const item = plan.index.itemById.get(query.plan ?? '')
@@ -73,6 +76,22 @@ function startValues(existing: Transaction | null, query: Record<string, string>
       rhythm: item.rhythm,
       note: item.name,
       link: { planItemId: item.id, dueDate: query.due } as PlanLink | null,
+      goalId: null as string | null,
+    }
+  }
+  const goal = plan.goalIndex.goalById.get(query.goal ?? '')
+  if (goal && goal.closedDate === null) {
+    return {
+      kind: 'expense' as Kind,
+      currency: baseCurrency,
+      input: '',
+      categoryId: goal.categoryId as string | null,
+      date: today,
+      memberId: goal.memberId,
+      rhythm: 'oneoff' as Rhythm,
+      note: '',
+      link: null as PlanLink | null,
+      goalId: goal.id as string | null,
     }
   }
   return {
@@ -85,6 +104,7 @@ function startValues(existing: Transaction | null, query: Record<string, string>
     rhythm: 'variable' as Rhythm,
     note: '',
     link: null as PlanLink | null,
+    goalId: null as string | null,
   }
 }
 
@@ -147,6 +167,8 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
   const [note, setNote] = useState(start.note)
   // Зв'язок із плановим платежем: саме він робить раз «сплаченим».
   const [link, setLink] = useState<PlanLink | null>(start.link)
+  // Збір, з якого зроблено витрату: вона зменшує відкладене в ньому.
+  const [goalId, setGoalId] = useState<string | null>(start.goalId)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -158,7 +180,8 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
   // Явне прохання перерахувати вже збережену суму за чинним курсом.
   const [recalculate, setRecalculate] = useState(false)
   // Ритм і персонаж підставляються з типу, доки користувач не вибрав їх сам; в оплаті за планом вони вже взяті з платежу.
-  const touched = useRef({ member: Boolean(existing || start.link), rhythm: Boolean(existing || start.link) })
+  const preset = Boolean(existing || start.link || start.goalId)
+  const touched = useRef({ member: preset, rhythm: preset })
 
   const decimals = decimalsOf(currency)
   const amount = inputToMinor(input, decimals)
@@ -232,7 +255,19 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
     setFailed(false)
     try {
       await saveTransaction(
-        { date, kind, amount, currency, categoryId, rhythm, memberId, note, planItemId: link?.planItemId ?? null, dueDate: link?.dueDate ?? null },
+        {
+          date,
+          kind,
+          amount,
+          currency,
+          categoryId,
+          rhythm,
+          memberId,
+          note,
+          planItemId: link?.planItemId ?? null,
+          dueDate: link?.dueDate ?? null,
+          goalId: kind === 'expense' ? goalId : null,
+        },
         existing?.id,
         { recalculate },
       )
@@ -241,7 +276,7 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
       setFailed(true)
       setSaving(false)
     }
-  }, [canSave, categoryId, date, kind, amount, currency, rhythm, memberId, note, link, existing?.id, recalculate])
+  }, [canSave, categoryId, date, kind, amount, currency, rhythm, memberId, note, link, goalId, existing?.id, recalculate])
 
   const closeRate = () => {
     setRateEditing(false)
@@ -292,13 +327,30 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
   // Платіж, за який це оплата; якщо його вже прибрали з плану, зв'язок лишається в записі, але рядка про нього немає.
   const linkedItem = link ? plan.index.itemById.get(link.planItemId) : undefined
   const linked = link && linkedItem ? describeOccurrence(linkedItem, link.dueDate, plan.index, plan.ctx, today) : null
+  // Збори для вибору: чинні й той, що вже стоїть у записі, навіть якщо його завершили.
+  const goalChoices = plan.goals.filter((state) => !state.closed || state.goal.id === goalId)
+  const fromGoal = kind === 'expense' && goalId ? goalChoices.find((state) => state.goal.id === goalId) : undefined
+  const goalOptions = [
+    { value: '', label: t('form.noGoal') },
+    ...goalChoices.map((state) => ({ value: state.goal.id, label: `${state.goal.emoji || DEFAULT_GOAL_EMOJI} ${state.goal.name}` })),
+  ]
+  // Скільки з цієї витрати покриє відкладене у зборі; у наявному записі це вже враховано.
+  const goalBase = keepsBase && existing ? existing.baseAmount : (base?.baseAmount ?? 0)
+  const goalNote =
+    fromGoal && !existing && !fromGoal.closed
+      ? goalBase > fromGoal.saved
+        ? t('form.goalShort', { saved: fmt.money(fromGoal.saved), rest: fmt.money(goalBase - fromGoal.saved) })
+        : t('form.goalSaved', { amount: fmt.money(fromGoal.saved) })
+      : null
   const title = existing
     ? t('form.edit')
     : linked
       ? t(kind === 'income' ? 'form.planPayIncome' : 'form.planPayExpense')
       : kind === 'income'
         ? t('form.newIncome')
-        : t('form.newExpense')
+        : start.goalId && fromGoal
+          ? t('form.fromGoal')
+          : t('form.newExpense')
   const author = (memberId_: string | null) => (memberId_ && memberById.get(memberId_)?.name) || t('common.unknown')
 
   return (
@@ -419,6 +471,11 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
             {t('form.beforeCheck', { date: shortDate(impact.covering.date, locale, today) })}
           </p>
         )}
+        {goalNote && (
+          <p className="amount-note" role="status">
+            {goalNote}
+          </p>
+        )}
 
         <div className="chips" role="group" aria-label={t('form.type')}>
           {quick.map((c) => (
@@ -475,6 +532,18 @@ function Form({ existing, query, plan }: { existing: Transaction | null; query: 
               setRhythm(next)
             }}
           />
+          {/* Збір вибирається лише для витрати й лише коли є з чого вибирати. */}
+          {kind === 'expense' && goalChoices.length > 0 && (
+            <SelectChip
+              label={t('form.goal')}
+              value={fromGoal?.goal.id ?? ''}
+              options={goalOptions}
+              text={fromGoal ? fromGoal.goal.name : t('form.goal')}
+              emoji={fromGoal ? fromGoal.goal.emoji || DEFAULT_GOAL_EMOJI : DEFAULT_GOAL_EMOJI}
+              active={Boolean(fromGoal)}
+              onChange={(next) => setGoalId(next || null)}
+            />
+          )}
         </div>
 
         <input

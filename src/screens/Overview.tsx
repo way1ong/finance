@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
-import { useForecast, usePlan } from '../app/plan'
+import { useForecast, useMoneyNow, usePlan } from '../app/plan'
 import { useFormat, useLedger, useLocal } from '../app/queries'
 import { navigate, withQuery } from '../app/router'
 import { useToday } from '../app/today'
@@ -9,18 +9,18 @@ import { useViewMonth } from '../app/viewMonth'
 import { Avatar } from '../components/Avatar'
 import { Fab } from '../components/Fab'
 import { ForecastCallout } from '../components/ForecastCallout'
+import { GoalRows } from '../components/GoalRows'
 import { Icon } from '../components/Icon'
 import { MonthNav } from '../components/MonthNav'
 import { OccurrenceList } from '../components/OccurrenceList'
 import { Page, Section } from '../components/Page'
 import { TxRow } from '../components/TxRow'
-import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI, balanceOn, isUnrecorded, lastCheck } from '../lib/balance'
+import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI, isUnrecorded, lastCheck } from '../lib/balance'
 import { clampDate, diffDays, isoOf } from '../lib/date'
 import { shortDayLabel } from '../lib/format'
+import { goalAttention, goalsToSave } from '../lib/goals'
 import { sortMembers } from '../lib/members'
 import { nextIncome, upcoming } from '../lib/plan'
-import { reserveFor, reserveState } from '../lib/reserve'
-import { setAsideLines, setAsideTotal } from '../lib/setAside'
 import { inRange, totals, totalsByCategory, totalsByMember } from '../lib/transactions'
 
 /** Через скільки днів без експорту Огляд нагадує про копію. */
@@ -32,12 +32,13 @@ const UPCOMING_ROWS = 5
 
 export function Overview() {
   const { t, locale, categoryName } = useI18n()
-  const { household, categories, categoryById, memberById, members, reserveFund } = useData()
-  const { range, current, isCurrent } = useViewMonth()
+  const { household, categories, categoryById, memberById, members, monthStarts } = useData()
+  const { range, isCurrent } = useViewMonth()
   const fmt = useFormat()
   const today = useToday()
   const ledger = useLedger()
   const plan = usePlan()
+  const money = useMoneyNow()
   const forecast = useForecast()
   const lastExportAt = useLocal<string>('lastExportAt')
   const firstRunAt = useLocal<string>('firstRunAt')
@@ -51,7 +52,6 @@ export function Overview() {
       list,
       sum: totals(list),
       hidden: totals(list.filter(isUnrecorded)),
-      balance: balanceOn(household, ledger.transactions, ledger.checks, today),
       checked: lastCheck(household, ledger.checks, today),
       byType: totalsByCategory(list, categories, 'expense'),
       // «Спільне» першим, далі персонажі у звичному порядку.
@@ -68,24 +68,27 @@ export function Overview() {
     if (!plan) return null
     const income = nextIncome(plan.index, plan.ctx, today)
     const attention = plan.attention.map((item) => item.occurrence)
+    const toSave = goalsToSave(plan.goals)
     return {
       attention,
-      setAside: setAsideTotal(setAsideLines(plan.index, plan.ctx, today)),
       // Надходження, що вже стоїть у «Потребують уваги», вдруге не показується.
       income: income && !attention.some((occurrence) => occurrence.key === income.key) ? income : null,
       upcoming: upcoming(plan.index, plan.ctx, today).filter((occurrence) => occurrence.key !== income?.key),
+      // Збори, у які цього місяця ще треба відкласти. В іншому відкритому місяці видно лише ті, що вже горять.
+      goals: isCurrent ? toSave : toSave.filter((state) => goalAttention(state, monthStarts, today) !== null),
     }
-  }, [plan, today])
+  }, [plan, today, isCurrent, monthStarts])
 
-  if (!ledger || !view || !planView || lastExportAt === undefined || firstRunAt === undefined) {
+  if (!ledger || !view || !planView || !money || lastExportAt === undefined || firstRunAt === undefined) {
     return <Page header={<MonthNav />}>{null}</Page>
   }
 
-  const { list, sum, hidden, balance, checked, byType, byMember, recent } = view
+  const { list, sum, hidden, checked, byType, byMember, recent } = view
   // Фонд, відкладене й вільний залишок — про сьогодні, який би місяць не був відкритий, як і сам залишок.
-  const fund = reserveFor(current, reserveFund)
+  const { balance, fund, setAside, goalsSaved, reserve } = money
   const dayWords = { today: t('common.today'), yesterday: t('common.yesterday') }
-  const reserve = reserveState(balance, fund, planView.setAside)
+  // Вільний залишок стоїть на всю ширину, коли плиток перед ним парна кількість: інакше він займає вільне місце поруч.
+  const reserveTiles = Number(fund > 0) + Number(setAside > 0) + Number(goalsSaved > 0)
   // Новий запис із відкритого минулого чи майбутнього місяця отримує дату з цього місяця.
   const newDate = clampDate(today, range.from, range.to)
   const backupFrom = lastExportAt ?? firstRunAt
@@ -135,14 +138,19 @@ export function Overview() {
                 <strong className="metric-value">{fmt.money(fund)}</strong>
               </button>
             )}
-            {planView.setAside > 0 && (
+            {setAside > 0 && (
               <button type="button" className="card metric metric-button" onClick={() => navigate('plan/items')}>
                 <span className="metric-label">{t('overview.setAside')}</span>
-                <strong className="metric-value">{fmt.money(planView.setAside)}</strong>
+                <strong className="metric-value">{fmt.money(setAside)}</strong>
               </button>
             )}
-            {/* Коли є і фонд, і відкладене, вільний залишок стоїть під ними на всю ширину. */}
-            <div className={`card metric${fund > 0 && planView.setAside > 0 ? ' metric-wide' : ''}`}>
+            {goalsSaved > 0 && (
+              <button type="button" className="card metric metric-button" onClick={() => navigate('plan/goals')}>
+                <span className="metric-label">{t('overview.goalsSaved')}</span>
+                <strong className="metric-value">{fmt.money(goalsSaved)}</strong>
+              </button>
+            )}
+            <div className={`card metric${reserveTiles % 2 === 0 ? ' metric-wide' : ''}`}>
               <span className="metric-label">{t('overview.free')}</span>
               <strong className={`metric-value ${reserve.free < 0 ? 'neg' : ''}`}>{fmt.money(reserve.free)}</strong>
             </div>
@@ -224,6 +232,19 @@ export function Overview() {
             <Icon name="chevron" size={18} />
           </span>
         </button>
+      )}
+
+      {planView.goals.length > 0 && (
+        <Section
+          title={t('overview.goals')}
+          action={
+            <button type="button" className="link" onClick={() => navigate('plan/goals')}>
+              {t('overview.allGoals')}
+            </button>
+          }
+        >
+          <GoalRows states={planView.goals} />
+        </Section>
       )}
 
       {isCurrent && planView.income && (
