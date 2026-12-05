@@ -1,0 +1,44 @@
+/** Іконки малюються у збірці, без шрифтів іконок і мережі. */
+const PATHS = {
+  overview: 'M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-5.5h3V20h5V9.5',
+  records: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  plan: 'M4 7h16M4 7v12.5h16V7M4 7V4.5h16V7M8 3v3M16 3v3M8 11h2M14 11h2M8 15h2M14 15h2',
+  analysis: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  chevron: 'm9 6 6 6-6 6',
+  back: 'm15 6-6 6 6 6',
+  check: 'm5 12.5 4.5 4.5L19 7.5',
+  language: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3',
+  wallpaper: 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15.5 9h.01',
+  exchange: 'M7 4 3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8',
+  types: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  members: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .8 3.2 2.6 3.5 5.2',
+  currency: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2s1 1.6 3 2 3 .9 3 2-1.3 2-3 2c-1.3 0-2.4-.5-3-1.5M12 6.5V8M12 16v1.5',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5M12 8h.01',
+  share: 'M12 3v12M8 7l4-4 4 4M5 12v8h14v-8',
+  download: 'M12 4v11M8 11l4 4 4-4M5 20h14',
+  photo: 'M4 7h3l2-2.5h6L17 7h3v12H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
+} as const
+
+export type IconName = keyof typeof PATHS
+
+export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={name === 'more' ? 3 : 1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  )
+}
