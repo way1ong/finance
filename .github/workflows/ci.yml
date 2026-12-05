@@ -1,5 +1,7 @@
 name: CI
 
+# Перевірка кожної гілки й запиту на злиття. Саме розгортання робить Cloudflare (README.md, «Розгортання»):
+# він запускає ту саму команду `npm run build`, тож збірка, яка не пройшла тут, не викладеться й там.
 on:
   push:
   pull_request:
@@ -14,13 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: npm test
+      # Типи, тести, збірка й перевірка готової збірки (scripts/check-dist.mjs).
       - run: npm run build
-      - name: Перевірка, що у збірці немає сторонніх адрес у HTML
-        run: |
-          if grep -Eo '(src|href)="https?://' dist/index.html; then
-            echo "dist/index.html посилається на сторонню адресу" && exit 1
-          fi
+      - name: Налаштування Cloudflare читаються (без викладання)
+        run: npx wrangler deploy --dry-run

@@ -54,15 +54,19 @@ describe('показ дат', () => {
     expect(shortDayLabel('2026-12-05', '2026-12-05', 'en-GB', { today: 'Today', yesterday: 'Yesterday' })).toBe('today')
   })
 
+  // Час події показується за годинником телефона, тому мітку складено з місцевого часу:
+  // перевірка не залежить від часового поясу машини, де йдуть тести.
+  const moment = new Date(2026, 11, 5, 14, 42).toISOString()
+
   it('час події й зіпсована мітка', () => {
-    expect(dateTime('2026-12-05T14:42:00.000Z', 'en-GB')).toMatch(/5 Dec 2026/)
+    expect(dateTime(moment, 'en-GB')).toBe('5 Dec 2026, 14:42')
     expect(dateTime('сміття', 'en-GB')).toBe('')
   })
 
   it('короткий час події: без року, якщо він поточний', () => {
-    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB', '2026-12-31')).toMatch(/^5 Dec, \d\d:\d\d$/)
-    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB', '2027-01-02')).toMatch(/^5 Dec 2026, \d\d:\d\d$/)
-    expect(shortDateTime('2026-12-05T12:00:00.000Z', 'en-GB')).toMatch(/^5 Dec, \d\d:\d\d$/)
+    expect(shortDateTime(moment, 'en-GB', '2026-12-31')).toBe('5 Dec, 14:42')
+    expect(shortDateTime(moment, 'en-GB', '2027-01-02')).toBe('5 Dec 2026, 14:42')
+    expect(shortDateTime(moment, 'en-GB')).toBe('5 Dec, 14:42')
     expect(shortDateTime('сміття', 'en-GB', '2026-12-31')).toBe('')
   })
 
