@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { LANGUAGES } from '../lib/language'
-import { DICTIONARIES, format, translate } from './dictionaries'
+import { DICTIONARIES, format, isMessageKey, translate, translatePlural } from './dictionaries'
+import { presetKeys } from '../lib/categories'
+import { MEMBER_KINDS, RHYTHMS } from '../lib/model'
 import { uk } from './uk'
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
@@ -38,5 +40,42 @@ describe('format', () => {
   it('лишає невідому підстановку видимою', () => {
     expect(format('{a} і {b}', { a: 'x' })).toBe('x і {b}')
     expect(format('без підстановок')).toBe('без підстановок')
+  })
+})
+
+describe('множина', () => {
+  it('українська: один, кілька, багато', () => {
+    expect(translatePlural('uk', 'records.count', 1)).toBe('1 запис')
+    expect(translatePlural('uk', 'records.count', 3)).toBe('3 записи')
+    expect(translatePlural('uk', 'records.count', 5)).toBe('5 записів')
+    expect(translatePlural('uk', 'records.count', 11)).toBe('11 записів')
+    expect(translatePlural('uk', 'records.count', 21)).toBe('21 запис')
+    expect(translatePlural('uk', 'records.count', 0)).toBe('0 записів')
+  })
+
+  it('англійська й угорська', () => {
+    expect(translatePlural('en', 'records.count', 1)).toBe('1 record')
+    expect(translatePlural('en', 'records.count', 2)).toBe('2 records')
+    expect(translatePlural('hu', 'records.count', 1)).toBe('1 tétel')
+    expect(translatePlural('hu', 'records.count', 7)).toBe('7 tétel')
+  })
+})
+
+describe('тексти для моделі даних', () => {
+  it('кожен початковий тип має назву в усіх мовах', () => {
+    for (const key of presetKeys()) expect(isMessageKey(`category.${key}`), key).toBe(true)
+  })
+
+  it('кожен ритм і вид персонажа має назву', () => {
+    for (const rhythm of RHYTHMS) {
+      expect(isMessageKey(`rhythm.${rhythm}`)).toBe(true)
+      expect(isMessageKey(`rhythmShort.${rhythm}`)).toBe(true)
+    }
+    for (const kind of MEMBER_KINDS) expect(isMessageKey(`memberKind.${kind}`)).toBe(true)
+  })
+
+  it('немає зайвих назв початкових типів', () => {
+    const keys = new Set(presetKeys().map((k) => `category.${k}`))
+    for (const key of Object.keys(uk)) if (key.startsWith('category.')) expect(keys.has(key), key).toBe(true)
   })
 })

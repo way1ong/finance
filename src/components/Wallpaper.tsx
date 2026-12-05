@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useSettings } from '../app/settings'
 import { useViewMonth } from '../app/viewMonth'
 import { db } from '../db/db'
-import { parseMonthKey } from '../lib/month'
 import { findPreset, resolveWallpaper, type WallpaperRef } from '../lib/wallpaper'
 
 /** Адреса `blob:` для фото з IndexedDB; звільняється, коли фото більше не показується. */
@@ -34,8 +33,8 @@ export function useWallpaperStyle(ref: WallpaperRef | null): CSSProperties | und
 /** Тло всього застосунку: обої місяця, відкритого на екрані, і шар приглушення. */
 export function WallpaperLayer() {
   const { wallpaper } = useSettings()
-  const { month } = useViewMonth()
-  const ref = resolveWallpaper(wallpaper, parseMonthKey(month).month)
+  const { wallpaperMonth } = useViewMonth()
+  const ref = resolveWallpaper(wallpaper, wallpaperMonth)
   const style = useWallpaperStyle(ref)
 
   useEffect(() => {

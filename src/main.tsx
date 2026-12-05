@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { captureInstallPrompt, installInfo } from './app/install'
 import { PwaProvider } from './app/pwa'
+import { initRouter } from './app/router'
 import { SettingsProvider } from './app/settings'
-import { ViewMonthProvider } from './app/viewMonth'
 import { initDevice } from './services/startup'
 import './styles/app.css'
 
 captureInstallPrompt()
+initRouter()
 const install = installInfo()
 
 // Встановлений застосунок або комп'ютер: готуємо сховище. Вкладка браузера на телефоні його не готує.
@@ -18,9 +19,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <PwaProvider>
       <SettingsProvider>
-        <ViewMonthProvider>
-          <App install={install} />
-        </ViewMonthProvider>
+        <App install={install} />
       </SettingsProvider>
     </PwaProvider>
   </StrictMode>,

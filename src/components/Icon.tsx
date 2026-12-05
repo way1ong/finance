@@ -20,6 +20,15 @@ const PATHS = {
   download: 'M12 4v11M8 11l4 4 4-4M5 20h14',
   photo: 'M4 7h3l2-2.5h6L17 7h3v12H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
+  close: 'M6 6l12 12M18 6 6 18',
+  trash: 'M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16.5 16.5 21 21',
+  up: 'm6 15 6-6 6 6',
+  down: 'm6 9 6 6 6-6',
+  plus: 'M12 5v14M5 12h14',
+  household: 'M4 20V9l8-5 8 5v11M9 20v-6h6v6M3 20h18',
+  warning: 'M12 4 2.5 20h19zM12 10v5M12 17.5h.01',
+  undo: 'M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12',
 } as const
 
 export type IconName = keyof typeof PATHS

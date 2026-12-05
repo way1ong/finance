@@ -3,6 +3,8 @@ import { Icon, type IconName } from './Icon'
 
 interface ListRowProps {
   icon?: IconName
+  /** Довільний елемент ліворуч замість іконки: емодзі, аватар. */
+  leading?: ReactNode
   label: ReactNode
   value?: ReactNode
   detail?: ReactNode
@@ -10,9 +12,11 @@ interface ListRowProps {
   disabled?: boolean
   selected?: boolean
   chevron?: boolean
+  /** Кнопки праворуч, що не є частиною рядка-кнопки. */
+  trailing?: ReactNode
 }
 
-export function ListRow({ icon, label, value, detail, onClick, disabled, selected, chevron }: ListRowProps) {
+export function ListRow({ icon, leading, label, value, detail, onClick, disabled, selected, chevron, trailing }: ListRowProps) {
   const content = (
     <>
       {icon && (
@@ -20,6 +24,7 @@ export function ListRow({ icon, label, value, detail, onClick, disabled, selecte
           <Icon name={icon} size={20} />
         </span>
       )}
+      {leading}
       <span className="row-main">
         <span className="row-label">{label}</span>
         {detail && <span className="row-detail">{detail}</span>}
@@ -38,10 +43,18 @@ export function ListRow({ icon, label, value, detail, onClick, disabled, selecte
     </>
   )
 
-  if (!onClick) return <div className={`row${disabled ? ' row-disabled' : ''}`}>{content}</div>
-  return (
+  const body = onClick ? (
     <button type="button" className="row" onClick={onClick} disabled={disabled} aria-pressed={selected}>
       {content}
     </button>
+  ) : (
+    <div className={`row${disabled ? ' row-disabled' : ''}`}>{content}</div>
+  )
+  if (!trailing) return body
+  return (
+    <div className="row-with-trailing">
+      {body}
+      <div className="row-trailing">{trailing}</div>
+    </div>
   )
 }

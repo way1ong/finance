@@ -9,7 +9,7 @@ import { Page, Section } from '../components/Page'
 import { Segmented } from '../components/Segmented'
 import { WallpaperThumb } from '../components/Wallpaper'
 import { Icon } from '../components/Icon'
-import { monthKeyOf } from '../lib/month'
+import { monthName } from '../lib/format'
 import {
   DIM_MAX,
   DIM_MIN,
@@ -25,35 +25,25 @@ import { addWallpaperPhoto } from '../services/wallpapers'
 const sameRef = (a: WallpaperRef | null, b: WallpaperRef | null) =>
   a === b || (a !== null && b !== null && a.type === b.type && a.id === b.id)
 
-function capitalize(s: string) {
-  return s.charAt(0).toLocaleUpperCase() + s.slice(1)
-}
-
-export function monthNames(locale: string): string[] {
-  const fmt = new Intl.DateTimeFormat(locale, { month: 'long' })
-  return Array.from({ length: 12 }, (_, i) => capitalize(fmt.format(new Date(2026, i, 1))))
-}
-
 export function WallpaperScreen() {
   const { t, locale } = useI18n()
   const { wallpaper, setWallpaper } = useSettings()
-  const { setMonth } = useViewMonth()
+  const { previewWallpaper, wallpaperMonth } = useViewMonth()
   const [editing, setEditing] = useState<number | null>(null)
-  const names = monthNames(locale)
+  const names = Array.from({ length: 12 }, (_, i) => monthName(i + 1, locale))
 
-  // Перегляд обоїв місяця, який зараз редагується; після виходу — знову поточний місяць.
+  // На тлі — обої місяця, який зараз редагується; після виходу — знову обої відкритого місяця.
   useEffect(() => {
-    const now = new Date()
-    setMonth(monthKeyOf(editing === null ? now : new Date(now.getFullYear(), editing, 1)))
-  }, [editing, setMonth])
-  useEffect(() => () => setMonth(monthKeyOf(new Date())), [setMonth])
+    previewWallpaper(editing === null ? null : editing + 1)
+  }, [editing, previewWallpaper])
+  useEffect(() => () => previewWallpaper(null), [previewWallpaper])
 
   const update = (patch: Partial<WallpaperSettings>) => setWallpaper({ ...wallpaper, ...patch })
 
   const setMode = (mode: WallpaperMode) => {
     setEditing(null)
     if (mode === 'single' && !wallpaper.single) {
-      const current = wallpaper.monthly[new Date().getMonth()] ?? { type: 'preset', id: 'sand' }
+      const current = wallpaper.monthly[wallpaperMonth - 1] ?? { type: 'preset', id: 'sand' }
       return update({ mode, single: current })
     }
     return update({ mode })

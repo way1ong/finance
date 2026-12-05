@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
+import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
 import { isStandalone } from '../app/install'
 import { usePwa } from '../app/pwa'
+import { useLocal } from '../app/queries'
 import { navigate } from '../app/router'
 import { useSettings } from '../app/settings'
 import { ListRow } from '../components/ListRow'
 import { Page, Section } from '../components/Page'
+import { dateTime } from '../lib/format'
 import { storageState, type StorageState } from '../services/startup'
 
 const STORAGE_TEXT = {
@@ -23,6 +26,8 @@ const WALLPAPER_MODE = {
 export function More() {
   const { t, locale, lang } = useI18n()
   const { wallpaper } = useSettings()
+  const { household, members, me } = useData()
+  const lastExportAt = useLocal<string>('lastExportAt')
   const { check, checkForUpdate, offlineReady, needRefresh, applyUpdate } = usePwa()
   const [storage, setStorage] = useState<StorageState>('unknown')
 
@@ -30,9 +35,7 @@ export function More() {
     void storageState().then(setStorage)
   }, [])
 
-  const built = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(__BUILD_TIME__),
-  )
+  const built = dateTime(__BUILD_TIME__, locale)
 
   const updateDetail =
     check === 'checking'
@@ -56,14 +59,39 @@ export function More() {
           chevron
           onClick={() => navigate('more/wallpaper')}
         />
+        <ListRow icon="lock" label={t('more.pin')} value={t('common.stage', { n: 6 })} disabled />
       </Section>
 
       <Section title={t('more.data')}>
-        <ListRow icon="exchange" label={t('more.exchange')} value={t('common.stage', { n: 1 })} disabled />
-        <ListRow icon="types" label={t('more.types')} value={t('common.stage', { n: 1 })} disabled />
-        <ListRow icon="members" label={t('more.members')} value={t('common.stage', { n: 1 })} disabled />
-        <ListRow icon="currency" label={t('more.currencies')} value={t('common.stage', { n: 1 })} disabled />
-        <ListRow icon="lock" label={t('more.pin')} value={t('common.stage', { n: 6 })} disabled />
+        <ListRow
+          icon="exchange"
+          label={t('more.exchange')}
+          detail={lastExportAt ? t('exchange.lastExport', { time: dateTime(lastExportAt, locale) }) : t('exchange.neverExported')}
+          chevron
+          onClick={() => navigate('more/exchange')}
+        />
+        <ListRow icon="types" label={t('more.types')} chevron onClick={() => navigate('more/types')} />
+        <ListRow
+          icon="members"
+          label={t('more.members')}
+          value={String(members.filter((m) => !m.archived).length)}
+          chevron
+          onClick={() => navigate('more/members')}
+        />
+        <ListRow
+          icon="currency"
+          label={t('more.currencies')}
+          value={household.currencies.join(' · ')}
+          chevron
+          onClick={() => navigate('more/currencies')}
+        />
+        <ListRow
+          icon="household"
+          label={t('more.household')}
+          detail={`${me.emoji} ${me.name}`}
+          chevron
+          onClick={() => navigate('more/household')}
+        />
       </Section>
 
       <Section title={t('more.app')}>

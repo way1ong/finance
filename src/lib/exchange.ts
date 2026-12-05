@@ -1,0 +1,257 @@
+import { z } from 'zod'
+import { isIsoDate } from './date'
+import {
+  HOUSEHOLD_ID,
+  KINDS,
+  MEMBER_KINDS,
+  RHYTHMS,
+  TABLE_NAMES,
+  type Category,
+  type Household,
+  type Member,
+  type Rate,
+  type TableName,
+  type Tables,
+  type Transaction,
+} from './model'
+import { isValidRate } from './money'
+import { MONTH_START_MAX, MONTH_START_MIN, isMonthKey } from './month'
+
+// Без `new Function`: Content-Security-Policy застосунку забороняє виконання рядків.
+z.config({ jitless: true })
+
+/**
+ * Файл обміну: повний знімок даних. Він водночас синхронізація й резервна копія.
+ * Будь-яка зміна моделі даних підвищує `FORMAT_VERSION` і додає крок у `migrate`.
+ */
+export const EXPORT_FORMAT = 'finance.way1ong.eu'
+export const FORMAT_VERSION = 1
+
+/** Обмеження довжини тексту: ті самі діють у формах. */
+export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
+
+const id = z.string().min(1).max(100)
+const text = (max: number) => z.string().max(max)
+const isoDate = z.string().refine(isIsoDate, 'must be a calendar date YYYY-MM-DD')
+const timestamp = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'must be an ISO 8601 time')
+const currency = z.string().regex(/^[A-Z]{3}$/, 'must be a 3-letter currency code')
+const kind = z.enum(KINDS)
+const rhythm = z.enum(RHYTHMS)
+
+const sync = {
+  id,
+  rev: z.string().min(1).max(100),
+  baseRev: z.string().min(1).max(100).nullable(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  createdBy: id.nullable(),
+  updatedBy: id.nullable(),
+  deleted: z.boolean(),
+}
+
+const member: z.ZodType<Member> = z.object({
+  ...sync,
+  name: text(LIMITS.name).min(1),
+  kind: z.enum(MEMBER_KINDS),
+  emoji: text(LIMITS.emoji),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a #rrggbb colour'),
+  archived: z.boolean(),
+})
+
+const category: z.ZodType<Category> = z.object({
+  ...sync,
+  name: text(LIMITS.name).nullable(),
+  presetKey: z.string().min(1).max(100).nullable(),
+  emoji: text(LIMITS.emoji),
+  parentId: id.nullable(),
+  kind,
+  defaultRhythm: rhythm,
+  defaultMemberId: id.nullable(),
+  order: z.number(),
+  archived: z.boolean(),
+})
+
+const transaction: z.ZodType<Transaction> = z.object({
+  ...sync,
+  date: isoDate,
+  kind,
+  amount: z.int().positive(),
+  currency,
+  baseAmount: z.int().nonnegative(),
+  categoryId: id,
+  rhythm,
+  memberId: id.nullable(),
+  note: text(LIMITS.note),
+  planItemId: id.nullable(),
+  dueDate: isoDate.nullable(),
+})
+
+const rate: z.ZodType<Rate> = z.object({
+  ...sync,
+  currency,
+  fromDate: isoDate,
+  rate: z.string().refine(isValidRate, 'must be a positive decimal like "395.5"'),
+})
+
+const household: z.ZodType<Household> = z.object({
+  ...sync,
+  id: z.literal(HOUSEHOLD_ID),
+  baseCurrency: currency,
+  currencies: z.array(currency).min(1).max(30),
+  openingBalance: z.int(),
+  openingDate: isoDate.nullable(),
+  monthStarts: z
+    .array(
+      z.object({
+        fromMonth: z.string().refine(isMonthKey, 'must be a month YYYY-MM'),
+        day: z.int().min(MONTH_START_MIN).max(MONTH_START_MAX),
+      }),
+    )
+    .min(1),
+})
+
+const uniqueIds = <T extends { id: string }>(schema: z.ZodType<T>) =>
+  z.array(schema).refine((rows) => new Set(rows.map((r) => r.id)).size === rows.length, 'record ids must be unique')
+
+const tables: z.ZodType<Tables> = z.object({
+  members: uniqueIds(member),
+  categories: uniqueIds(category),
+  transactions: uniqueIds(transaction),
+  rates: uniqueIds(rate),
+  household: z.array(household).max(1),
+})
+
+/** Схеми записів: ними ж перевіряється кожен запис перед збереженням у базу. */
+export const RECORD_SCHEMAS = { members: member, categories: category, transactions: transaction, rates: rate, household } as const
+
+const exportFile = z.object({
+  format: z.literal(EXPORT_FORMAT),
+  formatVersion: z.int().positive(),
+  appVersion: z.string().max(40),
+  exportedAt: timestamp,
+  deviceId: z.string().min(1).max(100),
+  memberId: id.nullable(),
+  tables,
+})
+
+export interface ExportHeader {
+  format: typeof EXPORT_FORMAT
+  formatVersion: number
+  appVersion: string
+  /** Час створення файлу в UTC. */
+  exportedAt: string
+  /** Телефон, що створив файл. */
+  deviceId: string
+  /** «Хто я» на цьому телефоні. */
+  memberId: string | null
+}
+
+export interface ExportFile extends ExportHeader {
+  tables: Tables
+}
+
+export interface ExportMeta {
+  appVersion: string
+  exportedAt: string
+  deviceId: string
+  memberId: string | null
+}
+
+/** Повний знімок: усі таблиці разом із записами, позначеними як видалені. */
+export function buildExport(data: Tables, meta: ExportMeta): ExportFile {
+  const out = {} as Tables
+  for (const name of TABLE_NAMES) (out[name] as unknown[]) = [...data[name]]
+  return { format: EXPORT_FORMAT, formatVersion: FORMAT_VERSION, ...meta, tables: out }
+}
+
+export function serializeExport(file: ExportFile): string {
+  return JSON.stringify(file)
+}
+
+/** Назва файлу: `finance-РРРР-ММ-ДД-ГГХХ-<учасник>.json`, час місцевий. */
+export function exportFileName(now: Date, memberName: string): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  const stamp = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`
+  const who =
+    memberName
+      .normalize('NFC')
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24) || 'export'
+  return `finance-${stamp}-${who}.json`
+}
+
+export type ParseFailure =
+  /** Файл не є JSON. */
+  | { ok: false; reason: 'not-json' }
+  /** JSON, але не файл цього застосунку. */
+  | { ok: false; reason: 'not-finance' }
+  /** Файл створено новішою версією застосунку: потрібне оновлення. */
+  | { ok: false; reason: 'newer'; formatVersion: number }
+  /** Файл пошкоджено або змінено вручну. `issues` — перші знайдені проблеми. */
+  | { ok: false; reason: 'invalid'; issues: string[] }
+
+export type ParseResult = { ok: true; file: ExportFile } | ParseFailure
+
+/**
+ * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
+ * `if (version < N) { … }`. Поки що формат один.
+ */
+function migrate(raw: Record<string, unknown>): Record<string, unknown> {
+  return raw
+}
+
+/** Перевіряє файл імпорту за схемою. */
+export function parseExport(text: string): ParseResult {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return { ok: false, reason: 'not-json' }
+  }
+  if (!raw || typeof raw !== 'object' || (raw as { format?: unknown }).format !== EXPORT_FORMAT) {
+    return { ok: false, reason: 'not-finance' }
+  }
+  const version = (raw as { formatVersion?: unknown }).formatVersion
+  if (typeof version === 'number' && version > FORMAT_VERSION) {
+    return { ok: false, reason: 'newer', formatVersion: version }
+  }
+  const parsed = exportFile.safeParse(migrate(raw as Record<string, unknown>))
+  if (!parsed.success) {
+    const issues = parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'file'}: ${i.message}`)
+    return { ok: false, reason: 'invalid', issues }
+  }
+  return { ok: true, file: { ...parsed.data, formatVersion: FORMAT_VERSION } }
+}
+
+/** Історія обмінів: для кожного телефона — час (`exportedAt`) останнього імпортованого файлу. */
+export type ImportHistory = Record<string, string>
+
+/** Чи файл старіший за вже імпортований із того самого телефона. */
+export function isStale(header: Pick<ExportHeader, 'deviceId' | 'exportedAt'>, history: ImportHistory): boolean {
+  const last = history[header.deviceId]
+  return last !== undefined && Date.parse(header.exportedAt) < Date.parse(last)
+}
+
+export function rememberImport(header: Pick<ExportHeader, 'deviceId' | 'exportedAt'>, history: ImportHistory): ImportHistory {
+  return isStale(header, history) ? history : { ...history, [header.deviceId]: header.exportedAt }
+}
+
+/**
+ * Записи для відновлення в порожню базу: кожен приймається як копія запису з файлу,
+ * тож `baseRev` стає рівним `rev` (правило «Прийняти» з таблиці злиття).
+ */
+export function prepareRestore(data: Tables): Tables {
+  const out = {} as Tables
+  for (const name of TABLE_NAMES) {
+    ;(out[name] as unknown[]) = data[name].map((record) => ({ ...record, baseRev: record.rev }))
+  }
+  return out
+}
+
+/** Кількість записів у кожній таблиці без видалених: для підсумку перед відновленням. */
+export function countRecords(data: Tables): Record<TableName, number> {
+  const out = {} as Record<TableName, number>
+  for (const name of TABLE_NAMES) out[name] = data[name].filter((r) => !r.deleted).length
+  return out
+}

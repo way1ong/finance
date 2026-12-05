@@ -1,0 +1,399 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useData } from '../app/data'
+import { useI18n } from '../app/i18n'
+import { useFormat, useTransaction, useTransactions } from '../app/queries'
+import { goUp } from '../app/router'
+import { useToday } from '../app/today'
+import { useTyping } from '../app/typing'
+import { SHARED_EMOJI } from '../components/Avatar'
+import { Chip, DateChip, SelectChip } from '../components/Chip'
+import { ConfirmDialog } from '../components/Dialog'
+import { Notice } from '../components/Fields'
+import { Icon } from '../components/Icon'
+import { Keypad } from '../components/Keypad'
+import { Segmented } from '../components/Segmented'
+import { displayInput, fitDecimals, inputToMinor, minorToInput, pressKey, type AmountKey } from '../lib/amountInput'
+import { buildTree } from '../lib/categories'
+import { addDays, isIsoDate } from '../lib/date'
+import { LIMITS } from '../lib/exchange'
+import { dateTime, formatRate, shortDate } from '../lib/format'
+import { selectableMembers } from '../lib/members'
+import { KINDS, RHYTHMS, type Category, type Kind, type Rhythm, type Transaction } from '../lib/model'
+import { decimalsOf, normalizeRate } from '../lib/money'
+import { toBaseAmount } from '../lib/rates'
+import { recentCategoryIds } from '../lib/transactions'
+import { addRate, deleteTransaction, saveTransaction } from '../services/store'
+
+interface RecordFormProps {
+  /** Запис для редагування; без нього форма створює новий. */
+  id?: string
+  query: Record<string, string>
+}
+
+export function RecordForm({ id, query }: RecordFormProps) {
+  const { t } = useI18n()
+  const existing = useTransaction(id)
+  if (existing === undefined) return null
+  if (id && (!existing || existing.deleted)) {
+    return (
+      <div className="form-screen">
+        <FormHeader title={t('form.edit')} />
+        <div className="page-body">
+          <Notice kind="error">{t('form.notFound')}</Notice>
+        </div>
+      </div>
+    )
+  }
+  return <Form key={id ?? 'new'} existing={existing} query={query} />
+}
+
+function FormHeader({ title, onDelete }: { title: string; onDelete?: () => void }) {
+  const { t } = useI18n()
+  return (
+    <header className="page-header">
+      <button type="button" className="icon-button" onClick={() => goUp('records')} aria-label={t('common.cancel')}>
+        <Icon name="close" />
+      </button>
+      <h1>{title}</h1>
+      {onDelete && (
+        <div className="page-actions">
+          <button type="button" className="icon-button danger" onClick={onDelete} aria-label={t('common.delete')}>
+            <Icon name="trash" />
+          </button>
+        </div>
+      )}
+    </header>
+  )
+}
+
+function Form({ existing, query }: { existing: Transaction | null; query: Record<string, string> }) {
+  const { t, locale, categoryName } = useI18n()
+  const { household, categories, members, rates, categoryById, memberById } = useData()
+  const fmt = useFormat()
+  const today = useToday()
+  const all = useTransactions()
+
+  const [kind, setKind] = useState<Kind>(existing?.kind ?? (query.kind === 'income' ? 'income' : 'expense'))
+  const [currency, setCurrency] = useState(existing?.currency ?? household.baseCurrency)
+  const [input, setInput] = useState(() => (existing ? minorToInput(existing.amount, decimalsOf(existing.currency)) : ''))
+  const [categoryId, setCategoryId] = useState<string | null>(existing?.categoryId ?? null)
+  const [date, setDate] = useState(existing?.date ?? (isIsoDate(query.date) ? query.date : today))
+  const [memberId, setMemberId] = useState<string | null>(existing?.memberId ?? null)
+  const [rhythm, setRhythm] = useState<Rhythm>(existing?.rhythm ?? 'variable')
+  const [note, setNote] = useState(existing?.note ?? '')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  // Доки пишеться примітка чи курс, клавіатура суми поступається місцем клавіатурі телефона.
+  const { typing, start: startTyping, stop: stopTyping } = useTyping()
+  const [rateEditing, setRateEditing] = useState(false)
+  const [rateText, setRateText] = useState('')
+  const [rateInvalid, setRateInvalid] = useState(false)
+  // Явне прохання перерахувати вже збережену суму за чинним курсом.
+  const [recalculate, setRecalculate] = useState(false)
+  // Ритм і персонаж підставляються з типу, доки користувач не вибрав їх сам.
+  const touched = useRef({ member: Boolean(existing), rhythm: Boolean(existing) })
+
+  const decimals = decimalsOf(currency)
+  const amount = inputToMinor(input, decimals)
+  const base = toBaseAmount(amount, currency, date, household.baseCurrency, rates)
+  const foreign = currency !== household.baseCurrency
+  // Сума в базовій валюті вже зафіксована й не зміниться, доки ті самі сума, валюта й дата.
+  const keepsBase =
+    existing !== null && !recalculate && existing.amount === amount && existing.currency === currency && existing.date === date
+  const canSave = amount > 0 && categoryId !== null && (base !== null || keepsBase) && !saving
+
+  const tree = useMemo(() => buildTree(categories, kind), [categories, kind])
+  const selected = categoryId ? categoryById.get(categoryId) : undefined
+  // Вузол дерева з вибраним типом: сам тип верхнього рівня або батько вибраного підтипу.
+  const selectedNode = tree.find((n) => n.category.id === categoryId || n.children.some((c) => c.id === categoryId))
+  const selectedTop = selectedNode?.category
+  const subtypes = selectedNode?.children ?? []
+
+  /** Останні вживані типи зверху; архівний тип запису, що редагується, теж лишається видимим. */
+  const quick = useMemo(() => {
+    const ids = recentCategoryIds(all ?? [], kind, 4)
+    const list = ids.map((cid) => categoryById.get(cid)).filter((c): c is Category => Boolean(c) && !c!.archived)
+    const inTree = (c: Category) => tree.some((n) => n.category.id === c.id || n.children.some((s) => s.id === c.id))
+    if (selected && selected.kind === kind && !inTree(selected) && !list.includes(selected)) list.unshift(selected)
+    // Типи верхнього рівня й так стоять нижче: у швидких лишаються підтипи й архівні.
+    return list.filter((c) => c.parentId || !inTree(c))
+  }, [all, kind, categoryById, tree, selected])
+
+  const pickCategory = (category: Category) => {
+    setCategoryId(category.id)
+    if (!touched.current.rhythm) setRhythm(category.defaultRhythm)
+    if (!touched.current.member) {
+      const parent = category.parentId ? categoryById.get(category.parentId) : undefined
+      const candidate = memberById.get(category.defaultMemberId ?? parent?.defaultMemberId ?? '')
+      setMemberId(candidate && !candidate.archived ? candidate.id : null)
+    }
+  }
+
+  const changeKind = (next: Kind) => {
+    if (next === kind) return
+    setKind(next)
+    setCategoryId(null)
+  }
+
+  const onKey = useCallback((key: AmountKey) => setInput((state) => pressKey(state, key, decimals)), [decimals])
+
+  const save = useCallback(async () => {
+    if (!canSave || !categoryId) return
+    setSaving(true)
+    setFailed(false)
+    try {
+      await saveTransaction({ date, kind, amount, currency, categoryId, rhythm, memberId, note }, existing?.id, { recalculate })
+      goUp('records')
+    } catch {
+      setFailed(true)
+      setSaving(false)
+    }
+  }, [canSave, categoryId, date, kind, amount, currency, rhythm, memberId, note, existing?.id, recalculate])
+
+  const closeRate = () => {
+    setRateEditing(false)
+    setRateText('')
+    setRateInvalid(false)
+    // Поле курсу зникає разом із фокусом, і події blur для нього може не бути.
+    stopTyping()
+  }
+
+  /** Курс вводиться просто у формі: він діє з дати запису, і сума одразу перераховується. */
+  const saveRate = async () => {
+    if (!normalizeRate(rateText)) return setRateInvalid(true)
+    try {
+      await addRate(currency, date, rateText)
+      closeRate()
+    } catch {
+      setRateInvalid(true)
+    }
+  }
+
+  // Клавіатура комп'ютера: цифри, кома, Backspace, Enter.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (/^\d$/.test(e.key)) onKey(e.key as AmountKey)
+      else if (e.key === ',' || e.key === '.') onKey('sep')
+      else if (e.key === 'Backspace') onKey('back')
+      else if (e.key === 'Enter') void save()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onKey, save])
+
+  const currencyOptions = [...new Set([...household.currencies, currency])].map((c) => ({ value: c, label: c }))
+  const memberOptions = [
+    { value: '', label: `${SHARED_EMOJI} ${t('common.shared')}` },
+    ...selectableMembers(members, memberId).map((m) => ({ value: m.id, label: `${m.emoji} ${m.name}` })),
+  ]
+  const rhythmOptions = RHYTHMS.map((r) => ({ value: r, label: t(`rhythm.${r}`) }))
+  const dateText =
+    date === today ? t('common.today') : date === addDays(today, -1) ? t('common.yesterday') : shortDate(date, locale, today)
+
+  const title = existing ? t('form.edit') : kind === 'income' ? t('form.newIncome') : t('form.newExpense')
+  const author = (memberId_: string | null) => (memberId_ && memberById.get(memberId_)?.name) || t('common.unknown')
+
+  return (
+    <div className="form-screen">
+      <FormHeader title={title} onDelete={existing ? () => setConfirmDelete(true) : undefined} />
+
+      <div className="form-body">
+        <Segmented<Kind>
+          label={t('records.filterKind')}
+          value={kind}
+          onChange={changeKind}
+          options={KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) }))}
+        />
+
+        <div className="amount-row">
+          <output className={`amount-display ${kind}${amount === 0 ? ' empty' : ''}`} aria-label={t('form.amount')}>
+            {displayInput(input, locale)}
+          </output>
+          <SelectChip
+            label={t('form.currency')}
+            value={currency}
+            options={currencyOptions}
+            onChange={(next) => {
+              setCurrency(next)
+              setInput((state) => fitDecimals(state, decimalsOf(next)))
+              closeRate()
+            }}
+          />
+        </div>
+        {foreign && keepsBase && existing && (
+          <p className="amount-note">
+            {t('form.fixedInfo', { amount: fmt.money(existing.baseAmount) })}
+            {base && base.baseAmount !== existing.baseAmount && (
+              <>
+                {' · '}
+                <button type="button" className="link" onClick={() => setRecalculate(true)}>
+                  {t('form.recalculate', { rate: formatRate(base.rate ?? '1', locale) })}
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {foreign && !keepsBase && base && amount > 0 && !rateEditing && (
+          <p className="amount-note">
+            {t('form.rateInfo', { amount: fmt.money(base.baseAmount), rate: formatRate(base.rate ?? '1', locale) })}
+            {' · '}
+            <button type="button" className="link" onClick={() => setRateEditing(true)}>
+              {t('form.changeRate')}
+            </button>
+          </p>
+        )}
+        {foreign && !keepsBase && !base && <Notice kind="error">{t('form.noRate', { currency })}</Notice>}
+        {foreign && !keepsBase && (!base || rateEditing) && (
+          <div className="rate-inline">
+            <div className="rate-inline-row">
+              <span>1 {currency} =</span>
+              <input
+                className="input"
+                inputMode="decimal"
+                value={rateText}
+                placeholder={base?.rate ? formatRate(base.rate, locale) : '0'}
+                aria-label={t('currencies.rate')}
+                enterKeyHint="done"
+                onChange={(e) => setRateText(e.target.value)}
+                onFocus={startTyping}
+                onBlur={stopTyping}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void saveRate()
+                }}
+              />
+              <span>{household.baseCurrency}</span>
+            </div>
+            {rateInvalid && (
+              <span className="field-error" role="alert">
+                {t('currencies.invalidRate')}
+              </span>
+            )}
+            <span className="field-hint">{t('form.rateFrom', { date: shortDate(date, locale, today) })}</span>
+            <div className="rate-inline-row">
+              {base && (
+                <button type="button" className="button button-small button-plain" onClick={closeRate}>
+                  {t('common.cancel')}
+                </button>
+              )}
+              <button type="button" className="button button-small" onClick={() => void saveRate()}>
+                {t('form.saveRate')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="chips" role="group" aria-label={t('form.type')}>
+          {quick.map((c) => (
+            <Chip key={`q-${c.id}`} emoji={c.emoji} selected={c.id === categoryId} onClick={() => pickCategory(c)} muted={c.archived}>
+              {categoryName(c)}
+            </Chip>
+          ))}
+          {quick.length > 0 && <span className="chips-break" />}
+          {tree.map(({ category }) => (
+            <Chip
+              key={category.id}
+              emoji={category.emoji}
+              selected={category.id === selectedTop?.id}
+              onClick={() => pickCategory(category)}
+            >
+              {categoryName(category)}
+            </Chip>
+          ))}
+          {tree.length === 0 && <p className="empty-text">{t('form.noTypes')}</p>}
+        </div>
+
+        {subtypes.length > 0 && selectedTop && (
+          <div className="chips chips-sub" role="group" aria-label={categoryName(selectedTop)}>
+            <Chip selected={categoryId === selectedTop.id} onClick={() => pickCategory(selectedTop)}>
+              {t('form.general')}
+            </Chip>
+            {subtypes.map((c) => (
+              <Chip key={c.id} emoji={c.emoji} selected={c.id === categoryId} onClick={() => pickCategory(c)}>
+                {categoryName(c)}
+              </Chip>
+            ))}
+          </div>
+        )}
+
+        <div className="chips chips-details">
+          <DateChip label={t('form.date')} value={date} text={dateText} onChange={setDate} />
+          <SelectChip
+            label={t('form.member')}
+            value={memberId ?? ''}
+            options={memberOptions}
+            onChange={(next) => {
+              touched.current.member = true
+              setMemberId(next || null)
+            }}
+          />
+          <SelectChip
+            label={t('form.rhythm')}
+            value={rhythm}
+            options={rhythmOptions}
+            text={t(`rhythmShort.${rhythm}`)}
+            emoji="🔁"
+            onChange={(next) => {
+              touched.current.rhythm = true
+              setRhythm(next)
+            }}
+          />
+        </div>
+
+        <input
+          className="input"
+          value={note}
+          maxLength={LIMITS.note}
+          placeholder={t('form.note')}
+          aria-label={t('form.note')}
+          enterKeyHint="done"
+          onChange={(e) => setNote(e.target.value)}
+          onFocus={startTyping}
+          onBlur={stopTyping}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+
+        {existing && (
+          <p className="form-meta">
+            {t('form.createdBy', { name: author(existing.createdBy), time: dateTime(existing.createdAt, locale) })}
+            {existing.updatedAt !== existing.createdAt && (
+              <>
+                <br />
+                {t('form.updatedBy', { name: author(existing.updatedBy), time: dateTime(existing.updatedAt, locale) })}
+              </>
+            )}
+          </p>
+        )}
+        {failed && <Notice kind="error">{t('common.saveFailed')}</Notice>}
+      </div>
+
+      <div className="form-bottom">
+        {!typing && <Keypad onKey={onKey} allowSeparator={decimals > 0} />}
+        <button type="button" className="button button-large" disabled={!canSave} onClick={() => void save()}>
+          {t('common.save')}
+        </button>
+      </div>
+
+      {confirmDelete && existing && (
+        <ConfirmDialog
+          title={t('form.deleteTitle')}
+          confirmLabel={t('common.delete')}
+          danger
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            void deleteTransaction(existing.id).then(() => goUp('records'))
+          }}
+        >
+          {t('form.deleteText')}
+        </ConfirmDialog>
+      )}
+    </div>
+  )
+}

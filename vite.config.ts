@@ -47,6 +47,8 @@ export default defineConfig({
   build: {
     target: ['es2022', 'safari16'],
     sourcemap: false,
+    // Один файл застосунку: він усе одно весь передкешовується для роботи без мережі.
+    chunkSizeWarningLimit: 800,
   },
   plugins: [
     react(),
@@ -57,10 +59,11 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'icons/*.png'],
       manifest: {
         id: '/',
-        name: 'Фінанси',
-        short_name: 'Фінанси',
-        description: 'Особистий фінансовий планувальник для сім\'ї. Працює без мережі, дані лише на телефоні.',
-        lang: 'uk',
+        // Назва застосунку англійська й однакова для всіх трьох мов інтерфейсу.
+        name: 'Finance',
+        short_name: 'Finance',
+        description: 'Family finance planner. Works offline; the data stays on the phone.',
+        lang: 'en',
         start_url: '/',
         scope: '/',
         display: 'standalone',

@@ -1,28 +1,81 @@
+import type { ReactNode } from 'react'
+import { DataGate } from './app/data'
 import { useI18n } from './app/i18n'
 import type { InstallInfo } from './app/install'
-import { useRoute } from './app/router'
+import { useRoute, type Route } from './app/router'
+import { ViewMonthProvider } from './app/viewMonth'
 import { TabBar } from './components/TabBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WallpaperLayer } from './components/Wallpaper'
+import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
+import { ExchangeScreen } from './screens/Exchange'
+import { HouseholdScreen } from './screens/Household'
 import { InstallScreen } from './screens/Install'
 import { LanguageScreen } from './screens/Language'
+import { MemberFormScreen, MembersScreen } from './screens/Members'
 import { More } from './screens/More'
+import { Onboarding } from './screens/Onboarding'
+import { Overview } from './screens/Overview'
 import { Placeholder } from './screens/Placeholder'
+import { RecordForm } from './screens/RecordForm'
+import { Records } from './screens/Records'
+import { TypeFormScreen, TypesScreen } from './screens/Types'
 import { WallpaperScreen } from './screens/Wallpaper'
 
 export function App({ install }: { install: InstallInfo }) {
+  if (install.gate) return <InstallScreen info={install} />
+  return (
+    <DataGate setup={(state) => <Onboarding state={state} />}>
+      <ViewMonthProvider>
+        <Shell />
+      </ViewMonthProvider>
+    </DataGate>
+  )
+}
+
+/** Екран розділу «Ще» за рештою шляху: `more/types/new`, `more/currencies/EUR`. */
+function moreScreen({ rest, query }: Route): ReactNode {
+  const [section, item] = rest
+  const id = item === 'new' ? undefined : item
+  switch (section) {
+    case 'language':
+      return <LanguageScreen />
+    case 'wallpaper':
+      return <WallpaperScreen />
+    case 'members':
+      return item ? <MemberFormScreen id={id} query={query} /> : <MembersScreen />
+    case 'types':
+      return item ? <TypeFormScreen id={id} query={query} /> : <TypesScreen query={query} />
+    case 'currencies':
+      return item ? <CurrencyScreen code={item} /> : <CurrenciesScreen />
+    case 'household':
+      return <HouseholdScreen />
+    case 'exchange':
+      return <ExchangeScreen />
+    default:
+      return <More />
+  }
+}
+
+function Shell() {
   const route = useRoute()
   const { t } = useI18n()
+  const [item] = route.rest
 
-  if (install.gate) return <InstallScreen info={install} />
-
-  let screen
+  let screen: ReactNode
+  // Форма запису займає весь екран: нижні вкладки поступаються місцем клавіатурі суми.
+  let fullScreen = false
   switch (route.tab) {
     case 'overview':
-      screen = <Placeholder title="tab.overview" text="overview.soon" stage={1} />
+      screen = <Overview />
       break
     case 'records':
-      screen = <Placeholder title="tab.records" text="records.soon" stage={1} />
+      if (item) {
+        screen = <RecordForm id={item === 'new' ? undefined : item} query={route.query} />
+        fullScreen = true
+      } else {
+        screen = <Records query={route.query} />
+      }
       break
     case 'plan':
       screen = <Placeholder title="tab.plan" text="plan.soon" stage={3} />
@@ -31,26 +84,19 @@ export function App({ install }: { install: InstallInfo }) {
       screen = <Placeholder title="tab.analysis" text="analysis.soon" stage={4} />
       break
     case 'more':
-      screen =
-        route.rest[0] === 'language' ? (
-          <LanguageScreen />
-        ) : route.rest[0] === 'wallpaper' ? (
-          <WallpaperScreen />
-        ) : (
-          <More />
-        )
+      screen = moreScreen(route)
       break
   }
 
   return (
     <>
       <WallpaperLayer />
-      <div className="app" aria-label={t('app.name')}>
+      <div className={`app${fullScreen ? ' app-full' : ''}`} aria-label={t('app.name')}>
         <UpdateBanner />
         <main className="screen" key={`${route.tab}/${route.rest.join('/')}`}>
           {screen}
         </main>
-        <TabBar active={route.tab} />
+        {!fullScreen && <TabBar active={route.tab} />}
       </div>
     </>
   )
