@@ -23,7 +23,6 @@ export const CURRENCY_CATALOG: readonly CurrencyInfo[] = [
 ]
 
 export const DEFAULT_BASE_CURRENCY = 'HUF'
-export const DEFAULT_CURRENCIES: readonly string[] = ['HUF', 'EUR', 'UAH']
 
 export function isKnownCurrency(code: unknown): code is string {
   return typeof code === 'string' && CURRENCY_CATALOG.some((c) => c.code === code)
@@ -99,6 +98,24 @@ export function formatMoney(minor: number, currency: string, locale: string, sig
     formatters.set(key, fmt)
   }
   return fmt.format(minor / 10 ** decimals)
+}
+
+const symbols = new Map<string, string>()
+
+/** Позначка валюти, якою її пише `formatMoney`: `Ft`, `€`. Для невідомого коду — сам код. */
+export function currencySymbol(currency: string, locale: string): string {
+  const key = `${locale}|${currency}`
+  let symbol = symbols.get(key)
+  if (symbol === undefined) {
+    try {
+      const parts = new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(0)
+      symbol = parts.find((part) => part.type === 'currency')?.value ?? currency
+    } catch {
+      symbol = currency
+    }
+    symbols.set(key, symbol)
+  }
+  return symbol
 }
 
 /* ---------- Курси ---------- */

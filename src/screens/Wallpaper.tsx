@@ -15,12 +15,16 @@ import {
   DIM_MIN,
   WALLPAPER_PRESETS,
   clampDim,
+  illustratedMonthly,
   seasonalMonthly,
   type WallpaperMode,
   type WallpaperRef,
   type WallpaperSettings,
 } from '../lib/wallpaper'
 import { addWallpaperPhoto } from '../services/wallpapers'
+
+/** Темна тема телефона: для неї місяці заповнюються нічними варіантами малюнків. */
+const prefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches
 
 const sameRef = (a: WallpaperRef | null, b: WallpaperRef | null) =>
   a === b || (a !== null && b !== null && a.type === b.type && a.id === b.id)
@@ -86,6 +90,10 @@ export function WallpaperScreen() {
               onClick={() => setEditing(i)}
             />
           ))}
+          <ListRow
+            label={t('wallpaper.fillIllustrated')}
+            onClick={() => void update({ monthly: illustratedMonthly(prefersDark()) })}
+          />
           <ListRow label={t('wallpaper.fillSeasonal')} onClick={() => void update({ monthly: seasonalMonthly() })} />
         </Section>
       )}

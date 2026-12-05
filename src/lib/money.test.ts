@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   convertToBase,
+  currencySymbol,
   decimalsOf,
   formatMoney,
   isValidRate,
@@ -86,6 +87,16 @@ describe('formatMoney', () => {
     expect(decimalsOf('HUF')).toBe(0)
     expect(decimalsOf('EUR')).toBe(2)
     expect(decimalsOf('XXX')).toBe(2)
+  })
+
+  it('дає позначку валюти окремо від суми', () => {
+    expect(currencySymbol('HUF', 'uk-UA')).toBe('Ft')
+    expect(currencySymbol('HUF', 'hu-HU')).toBe('Ft')
+    expect(currencySymbol('EUR', 'en-GB')).toBe('€')
+    // Та сама позначка, що й у повній сумі.
+    expect(formatMoney(100, 'UAH', 'uk-UA')).toContain(currencySymbol('UAH', 'uk-UA'))
+    // Код, якого не знає Intl, лишається кодом.
+    expect(currencySymbol('ZZ', 'uk-UA')).toBe('ZZ')
   })
 })
 

@@ -83,7 +83,7 @@ describe('перший запуск', () => {
 
     const household = (await db.household.get(HOUSEHOLD_ID))!
     expect(household.baseCurrency).toBe('HUF')
-    expect(household.currencies).toEqual(['HUF', 'EUR', 'UAH'])
+    expect(household.currencies).toEqual(['HUF'])
     expect(household.openingBalance).toBe(250_000)
     expect(household.openingDate).toBe('2026-12-01')
     expect(household.monthStarts).toEqual([{ fromMonth: '1970-01', day: 10 }])
@@ -93,9 +93,9 @@ describe('перший запуск', () => {
     expect(categories.every((c) => c.rev === SEED_REV)).toBe(true)
   })
 
-  it('інша базова валюта стає першою в списку', async () => {
+  it('список валют починається лише з базової', async () => {
     await startFresh({ ...fresh, baseCurrency: 'EUR' })
-    expect((await db.household.get(HOUSEHOLD_ID))!.currencies).toEqual(['EUR', 'HUF', 'UAH'])
+    expect((await db.household.get(HOUSEHOLD_ID))!.currencies).toEqual(['EUR'])
   })
 
   it('не запускається вдруге поверх наявних даних', async () => {

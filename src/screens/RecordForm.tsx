@@ -19,7 +19,7 @@ import { LIMITS } from '../lib/exchange'
 import { dateTime, formatRate, shortDate } from '../lib/format'
 import { selectableMembers } from '../lib/members'
 import { KINDS, RHYTHMS, type Category, type Kind, type Rhythm, type Transaction } from '../lib/model'
-import { decimalsOf, normalizeRate } from '../lib/money'
+import { currencySymbol, decimalsOf, normalizeRate } from '../lib/money'
 import { toBaseAmount } from '../lib/rates'
 import { recentCategoryIds } from '../lib/transactions'
 import { addRate, deleteTransaction, saveTransaction } from '../services/store'
@@ -187,6 +187,7 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onKey, save])
 
+  // Доки в списку лише базова валюта, перемикача валюти у формі немає: біля суми стоїть лише її позначка.
   const currencyOptions = [...new Set([...household.currencies, currency])].map((c) => ({ value: c, label: c }))
   const memberOptions = [
     { value: '', label: `${SHARED_EMOJI} ${t('common.shared')}` },
@@ -211,20 +212,24 @@ function Form({ existing, query }: { existing: Transaction | null; query: Record
           options={KINDS.map((k) => ({ value: k, label: t(`kind.${k}`) }))}
         />
 
-        <div className="amount-row">
+        <div className={`amount-row${currencyOptions.length > 1 ? '' : ' plain'}`}>
           <output className={`amount-display ${kind}${amount === 0 ? ' empty' : ''}`} aria-label={t('form.amount')}>
             {displayInput(input, locale)}
           </output>
-          <SelectChip
-            label={t('form.currency')}
-            value={currency}
-            options={currencyOptions}
-            onChange={(next) => {
-              setCurrency(next)
-              setInput((state) => fitDecimals(state, decimalsOf(next)))
-              closeRate()
-            }}
-          />
+          {currencyOptions.length > 1 ? (
+            <SelectChip
+              label={t('form.currency')}
+              value={currency}
+              options={currencyOptions}
+              onChange={(next) => {
+                setCurrency(next)
+                setInput((state) => fitDecimals(state, decimalsOf(next)))
+                closeRate()
+              }}
+            />
+          ) : (
+            <span className="amount-unit">{currencySymbol(currency, locale)}</span>
+          )}
         </div>
         {foreign && keepsBase && existing && (
           <p className="amount-note">

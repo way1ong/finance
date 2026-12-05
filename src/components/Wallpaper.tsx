@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { useSettings } from '../app/settings'
 import { useViewMonth } from '../app/viewMonth'
 import { db } from '../db/db'
-import { findPreset, resolveWallpaper, type WallpaperRef } from '../lib/wallpaper'
+import { PATTERN_TILE, findPreset, resolveWallpaper, type WallpaperPattern, type WallpaperRef } from '../lib/wallpaper'
 
 /** Адреса `blob:` для фото з IndexedDB; звільняється, коли фото більше не показується. */
 export function usePhotoUrl(id: string | undefined): string | undefined {
@@ -18,15 +18,26 @@ export function usePhotoUrl(id: string | undefined): string | undefined {
   return url
 }
 
-export function useWallpaperStyle(ref: WallpaperRef | null): CSSProperties | undefined {
+/** Файл візерунка лежить у збірці поруч із застосунком: мережа для нього не потрібна. */
+const patternUrl = (pattern: WallpaperPattern) => `url("${import.meta.env.BASE_URL}wallpapers/${pattern}.svg")`
+
+interface WallpaperLook {
+  /** Градієнт або фото. */
+  style: CSSProperties
+  /** Мальований візерунок поверх градієнта: значення CSS `background-image`. */
+  pattern?: string
+}
+
+export function useWallpaperLook(ref: WallpaperRef | null): WallpaperLook | undefined {
   const url = usePhotoUrl(ref?.type === 'photo' ? ref.id : undefined)
   return useMemo(() => {
     if (!ref) return undefined
     if (ref.type === 'preset') {
       const preset = findPreset(ref.id)
-      return preset ? { background: preset.css } : undefined
+      if (!preset) return undefined
+      return { style: { background: preset.css }, pattern: preset.pattern && patternUrl(preset.pattern) }
     }
-    return url ? { backgroundImage: `url("${url}")` } : undefined
+    return url ? { style: { backgroundImage: `url("${url}")` } } : undefined
   }, [ref, url])
 }
 
@@ -35,16 +46,22 @@ export function WallpaperLayer() {
   const { wallpaper } = useSettings()
   const { wallpaperMonth } = useViewMonth()
   const ref = resolveWallpaper(wallpaper, wallpaperMonth)
-  const style = useWallpaperStyle(ref)
+  const look = useWallpaperLook(ref)
 
   useEffect(() => {
-    document.documentElement.classList.toggle('has-wallpaper', Boolean(style))
-  }, [style])
+    document.documentElement.classList.toggle('has-wallpaper', Boolean(look))
+  }, [look])
 
-  if (!style) return null
+  if (!look) return null
   return (
     <div className="wallpaper" aria-hidden="true">
-      <div className="wallpaper-image" style={style} />
+      <div className="wallpaper-image" style={look.style} />
+      {look.pattern && (
+        <div
+          className="wallpaper-pattern"
+          style={{ backgroundImage: look.pattern, backgroundSize: `${PATTERN_TILE.width}px ${PATTERN_TILE.height}px` }}
+        />
+      )}
       <div className="wallpaper-veil" style={{ opacity: wallpaper.dim / 100 }} />
     </div>
   )
@@ -52,6 +69,10 @@ export function WallpaperLayer() {
 
 /** Мініатюра обоїв у списку вибору. */
 export function WallpaperThumb({ value }: { value: WallpaperRef | null }) {
-  const style = useWallpaperStyle(value)
-  return <span className={`thumb${style ? '' : ' thumb-empty'}`} style={style} />
+  const look = useWallpaperLook(value)
+  return (
+    <span className={`thumb${look ? '' : ' thumb-empty'}`} style={look?.style}>
+      {look?.pattern && <span className="thumb-pattern" style={{ backgroundImage: look.pattern }} />}
+    </span>
+  )
 }

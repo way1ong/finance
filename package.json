@@ -1,7 +1,7 @@
 {
   "name": "finance-way1ong",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/gen-icons.mjs",
+    "wallpapers": "node scripts/gen-wallpapers.mjs",
     "fake": "node scripts/fake-export.mjs"
   },
   "dependencies": {

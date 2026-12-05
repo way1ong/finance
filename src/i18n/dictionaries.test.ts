@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LANGUAGES } from '../lib/language'
 import { DICTIONARIES, format, isMessageKey, translate, translatePlural } from './dictionaries'
 import { presetKeys } from '../lib/categories'
+import { WALLPAPER_PRESETS } from '../lib/wallpaper'
 import { MEMBER_KINDS, RHYTHMS } from '../lib/model'
 import { uk } from './uk'
 
@@ -77,5 +78,11 @@ describe('тексти для моделі даних', () => {
   it('немає зайвих назв початкових типів', () => {
     const keys = new Set(presetKeys().map((k) => `category.${k}`))
     for (const key of Object.keys(uk)) if (key.startsWith('category.')) expect(keys.has(key), key).toBe(true)
+  })
+
+  it('кожні вбудовані обої мають назву, і зайвих назв немає', () => {
+    const keys = new Set(WALLPAPER_PRESETS.map((p) => `wallpaper.preset.${p.id}`))
+    for (const key of keys) expect(isMessageKey(key), key).toBe(true)
+    for (const key of Object.keys(uk)) if (key.startsWith('wallpaper.preset.')) expect(keys.has(key), key).toBe(true)
   })
 })

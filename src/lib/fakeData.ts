@@ -11,7 +11,7 @@ import {
   type Tables,
   type Transaction,
 } from './model'
-import { DEFAULT_BASE_CURRENCY, DEFAULT_CURRENCIES } from './money'
+import { DEFAULT_BASE_CURRENCY } from './money'
 import { FIRST_MONTH, addMonths, parseMonthKey, type MonthKey } from './month'
 import { toBaseAmount } from './rates'
 import { createRecord, type Stamp } from './record'
@@ -83,7 +83,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
   const household = createRecord<Household>(
     {
       baseCurrency: DEFAULT_BASE_CURRENCY,
-      currencies: [...DEFAULT_CURRENCIES],
+      currencies: [DEFAULT_BASE_CURRENCY, 'EUR', 'UAH'],
       openingBalance: 850_000,
       openingDate: startDate,
       monthStarts: [{ fromMonth: FIRST_MONTH, day: monthStartDay }],

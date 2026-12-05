@@ -22,17 +22,39 @@ export interface WallpaperSettings {
 export const DIM_MIN = 0
 export const DIM_MAX = 80
 
+/** Мальований візерунок: файл `public/wallpapers/<назва>.svg`, що входить у збірку. */
+export type WallpaperPattern = 'leaves' | 'flowers' | 'reef' | 'deer'
+
+export type Season = 'winter' | 'spring' | 'summer' | 'autumn'
+
+/** Розмір плитки візерунка на екрані, у пікселях CSS. На телефоні вона вміщується цілою, без повторів. */
+export const PATTERN_TILE = { width: 448, height: 896 } as const
+
 /** Вбудовані обої. `month` — місяць (1–12), для якого вони підставляються за замовчуванням. */
 export interface WallpaperPreset {
   id: string
   /** Значення CSS `background`: лише градієнти, без файлів і мережі. */
   css: string
-  /** Чи світле тло: під ним текст лишається темним. */
+  /** Чи світле тло. Мальовані обої мають світлий і нічний варіанти. */
   light: boolean
   month?: number
+  /** Візерунок поверх градієнта. */
+  pattern?: WallpaperPattern
+  /** Пора року мальованих обоїв: за нею вони розкладаються по місяцях. */
+  season?: Season
 }
 
 export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
+  // Мальовані сезонні: сніг, ялинки й олені; квіти; мушлі, рибки й морські мешканці; листя й дерева.
+  { id: 'deer', season: 'winter', pattern: 'deer', light: true, css: 'radial-gradient(90% 50% at 20% 0%, #f5f9ff 0%, rgba(245,249,255,0) 70%), linear-gradient(180deg, #e6f0ff 0%, #cfe0f7 55%, #b4cdee 100%)' },
+  { id: 'flowers', season: 'spring', pattern: 'flowers', light: true, css: 'linear-gradient(170deg, #e4f6e8 0%, #f6eef0 55%, #fbdbe9 100%)' },
+  { id: 'reef', season: 'summer', pattern: 'reef', light: true, css: 'radial-gradient(100% 50% at 70% 0%, #ecfbfd 0%, rgba(236,251,253,0) 70%), linear-gradient(180deg, #d9f5fa 0%, #b5e6f0 55%, #8fd3e3 100%)' },
+  { id: 'leaves', season: 'autumn', pattern: 'leaves', light: true, css: 'linear-gradient(170deg, #fff4e0 0%, #fde3bd 55%, #f8cf9a 100%)' },
+  { id: 'deer-night', season: 'winter', pattern: 'deer', light: false, css: 'radial-gradient(80% 45% at 80% 8%, #34558a 0%, rgba(52,85,138,0) 70%), linear-gradient(180deg, #1b2f52 0%, #12213d 60%, #0c1830 100%)' },
+  { id: 'flowers-night', season: 'spring', pattern: 'flowers', light: false, css: 'radial-gradient(90% 50% at 15% 5%, #2f5a4a 0%, rgba(47,90,74,0) 70%), linear-gradient(170deg, #1f3a34 0%, #2a2d45 60%, #3a2748 100%)' },
+  { id: 'reef-night', season: 'summer', pattern: 'reef', light: false, css: 'radial-gradient(100% 50% at 70% 0%, #1a86a0 0%, rgba(26,134,160,0) 70%), linear-gradient(180deg, #0f5c75 0%, #0b4560 55%, #082f48 100%)' },
+  { id: 'leaves-night', season: 'autumn', pattern: 'leaves', light: false, css: 'radial-gradient(90% 50% at 80% 10%, #7a3a1c 0%, rgba(122,58,28,0) 70%), linear-gradient(170deg, #4a2418 0%, #3a1c14 55%, #2a1410 100%)' },
+  // Кольорові: по одному на місяць і два нейтральні.
   { id: 'frost', month: 1, light: true, css: 'radial-gradient(120% 80% at 20% 0%, #ffffff 0%, rgba(255,255,255,0) 60%), linear-gradient(160deg, #dbeafe 0%, #bfdbfe 45%, #e0e7ff 100%)' },
   { id: 'snow', month: 2, light: true, css: 'radial-gradient(90% 60% at 80% 10%, #f8fafc 0%, rgba(248,250,252,0) 70%), linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 55%, #94a3b8 100%)' },
   { id: 'thaw', month: 3, light: true, css: 'radial-gradient(100% 70% at 0% 100%, #bbf7d0 0%, rgba(187,247,208,0) 65%), linear-gradient(170deg, #e0f2fe 0%, #ecfccb 100%)' },
@@ -58,6 +80,26 @@ export function seasonalMonthly(): (WallpaperRef | null)[] {
   return Array.from({ length: 12 }, (_, i) => {
     const preset = WALLPAPER_PRESETS.find((p) => p.month === i + 1)
     return { type: 'preset', id: preset ? preset.id : 'sand' }
+  })
+}
+
+/** Пора року місяця (1–12): зима — грудень, січень, лютий. */
+export function seasonOf(month: number): Season {
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    throw new RangeError(`month must be 1..12, got ${month}`)
+  }
+  if (month === 12 || month <= 2) return 'winter'
+  if (month <= 5) return 'spring'
+  if (month <= 8) return 'summer'
+  return 'autumn'
+}
+
+/** Мальовані сезонні обої для кожного місяця; `dark` вибирає нічні варіанти. */
+export function illustratedMonthly(dark: boolean): (WallpaperRef | null)[] {
+  return Array.from({ length: 12 }, (_, i) => {
+    const season = seasonOf(i + 1)
+    const preset = WALLPAPER_PRESETS.find((p) => p.pattern && p.season === season && p.light === !dark)
+    return preset ? { type: 'preset', id: preset.id } : null
   })
 }
 

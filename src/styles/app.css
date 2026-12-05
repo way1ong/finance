@@ -107,6 +107,13 @@ select {
   background-position: center !important;
 }
 
+.wallpaper-pattern {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+  background-position: 50% 0;
+}
+
 .wallpaper-veil {
   position: absolute;
   inset: 0;
@@ -530,14 +537,29 @@ button.row:active:not(:disabled) {
 }
 
 .thumb {
+  position: relative;
   display: inline-block;
   flex: none;
   width: 34px;
   height: 46px;
+  overflow: hidden;
   border-radius: 7px;
   background-size: cover !important;
   background-position: center !important;
   box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* Мальований візерунок у мініатюрі зменшено, щоб було видно, що на ньому. */
+.thumb-pattern {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+  background-position: 50% 0;
+  background-size: 64px 128px;
+}
+
+.tile .thumb-pattern {
+  background-size: 170px 340px;
 }
 
 .thumb-empty {
@@ -1369,6 +1391,19 @@ html.has-wallpaper .form-body {
 .amount-display.empty {
   color: var(--muted);
   opacity: 0.6;
+}
+
+/* Позначка валюти біля суми, коли вибирати валюту немає з чого. */
+.amount-row.plain {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.amount-unit {
+  flex: none;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .amount-note {

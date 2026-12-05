@@ -37,7 +37,7 @@ export function CurrenciesScreen() {
         <ListRow label={base} detail={capitalize(currencyName(base, locale))} />
       </Section>
 
-      <Section title={t('currencies.list')}>
+      <Section title={t('currencies.list')} hint={t('currencies.listHint', { base })}>
         {others.map((code) => {
           const rate = rateOn(rates, code, today)
           return (

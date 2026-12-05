@@ -2,7 +2,6 @@ import { db, setLocal } from '../db/db'
 import { seedCategories } from '../lib/categories'
 import type { IsoDate } from '../lib/date'
 import { HOUSEHOLD_ID, type Household, type Member } from '../lib/model'
-import { DEFAULT_CURRENCIES } from '../lib/money'
 import { FIRST_MONTH } from '../lib/month'
 import { createRecord, type Stamp } from '../lib/record'
 import { checked, type MemberInput } from './store'
@@ -32,7 +31,8 @@ export async function startFresh(input: FreshStart): Promise<void> {
     createRecord<Household>(
       {
         baseCurrency: input.baseCurrency,
-        currencies: [...new Set([input.baseCurrency, ...DEFAULT_CURRENCIES])],
+        // Інші валюти додаються в «Ще → Валюти й курси», коли з'являється запис не в базовій.
+        currencies: [input.baseCurrency],
         openingBalance: input.openingBalance,
         openingDate: input.openingDate,
         monthStarts: [{ fromMonth: FIRST_MONTH, day: input.monthStartDay }],

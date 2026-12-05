@@ -1,10 +1,14 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   WALLPAPER_PRESETS,
   defaultWallpaperSettings,
+  findPreset,
   fitWithin,
+  illustratedMonthly,
   normalizeWallpaperSettings,
   resolveWallpaper,
+  seasonOf,
   seasonalMonthly,
   unusedPhotoIds,
   type WallpaperSettings,
@@ -96,5 +100,60 @@ describe('fitWithin', () => {
 
   it('нульові розміри не ламають розрахунок', () => {
     expect(fitWithin(0, 100)).toEqual({ width: 0, height: 0 })
+  })
+})
+
+describe('мальовані сезонні обої', () => {
+  const patterned = WALLPAPER_PRESETS.filter((p) => p.pattern)
+
+  it('ідентифікатори обоїв не повторюються', () => {
+    const ids = WALLPAPER_PRESETS.map((p) => p.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('кожен візерунок має файл у збірці, без вбудованих стилів і зовнішніх адрес', () => {
+    expect(patterned.length).toBeGreaterThan(0)
+    for (const preset of patterned) {
+      const file = new URL(`../../public/wallpapers/${preset.pattern}.svg`, import.meta.url)
+      expect(existsSync(file), preset.id).toBe(true)
+      const svg = readFileSync(file, 'utf8')
+      // Content-Security-Policy не дозволяє ні стилів усередині файлу, ні сторонніх джерел.
+      expect(svg).not.toMatch(/style=|<style|<script|href=|url\(/)
+      expect(svg.match(/https?:\/\/[^"\s]+/g)).toEqual(['http://www.w3.org/2000/svg'])
+    }
+  })
+
+  it('кожна пора року має світлий і нічний варіант', () => {
+    for (const season of ['winter', 'spring', 'summer', 'autumn']) {
+      const variants = patterned.filter((p) => p.season === season)
+      expect(variants.map((p) => p.light).sort(), season).toEqual([false, true])
+    }
+  })
+
+  it('місяці діляться на пори року', () => {
+    expect([12, 1, 2].map(seasonOf)).toEqual(['winter', 'winter', 'winter'])
+    expect([3, 4, 5].map(seasonOf)).toEqual(['spring', 'spring', 'spring'])
+    expect([6, 7, 8].map(seasonOf)).toEqual(['summer', 'summer', 'summer'])
+    expect([9, 10, 11].map(seasonOf)).toEqual(['autumn', 'autumn', 'autumn'])
+    expect(() => seasonOf(13)).toThrow(RangeError)
+  })
+
+  it('заповнення місяців малюнками: світлі або нічні за порою року', () => {
+    const light = illustratedMonthly(false)
+    expect(light).toHaveLength(12)
+    expect(light.map((ref) => ref?.id)).toEqual([
+      'deer', 'deer', 'flowers', 'flowers', 'flowers', 'reef', 'reef', 'reef', 'leaves', 'leaves', 'leaves', 'deer',
+    ])
+    const dark = illustratedMonthly(true)
+    for (const [i, ref] of dark.entries()) {
+      const found = findPreset(ref!.id)!
+      expect(found.light).toBe(false)
+      expect(found.season).toBe(seasonOf(i + 1))
+    }
+  })
+
+  it('налаштування з мальованими обоями зберігаються як є', () => {
+    const settings: WallpaperSettings = { mode: 'monthly', single: preset('reef-night'), monthly: illustratedMonthly(true), dim: 10 }
+    expect(normalizeWallpaperSettings(JSON.parse(JSON.stringify(settings)))).toEqual(settings)
   })
 })
