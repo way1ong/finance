@@ -1021,6 +1021,19 @@ html.has-wallpaper .page-body > .notice-error {
   border-left: 3px solid var(--accent-soft);
 }
 
+/* Подробиці запису: дата, персонаж, ритм. На вузькому телефоні три кнопки зі стрілочками
+   мають лишатись в одному рядку, тому відступи тут трохи менші, ніж у чипів типів. */
+@media (max-width: 399px) {
+  .chips-details {
+    gap: 6px;
+  }
+
+  .chips-details .chip {
+    gap: 4px;
+    padding: 0 8px;
+  }
+}
+
 /* Рядок фільтрів гортається вбік і не переноситься. */
 .chips-scroll {
   flex-wrap: nowrap;
