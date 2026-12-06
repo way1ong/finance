@@ -7,7 +7,6 @@ export const hu: Dictionary = {
   'lang.hu': 'Magyar',
 
   'common.back': 'Vissza',
-  'common.stage': '{n}. szakasz',
   'common.cancel': 'Mégse',
   'common.done': 'Kész',
   'common.close': 'Bezárás',
@@ -1066,4 +1065,42 @@ export const hu: Dictionary = {
   'import.field.scenarioApplied': 'áthelyezve a tervbe: {date}',
   'import.field.scenarioOpen': 'nincs áthelyezve',
   'import.field.noItems': 'nincs',
+
+  // PIN
+  'more.pinOn': 'bekapcsolva',
+  'more.pinOff': 'kikapcsolva',
+  'pin.entered': 'Beírt számjegyek: {n}',
+  'pin.wait': 'Túl sok hibás próbálkozás. Várjon: {time}.',
+  'pin.wrong': 'Hibás PIN-kód.',
+  'pin.left.one': 'Még {n} próbálkozás a szünetig.',
+  'pin.left.few': 'Még {n} próbálkozás a szünetig.',
+  'pin.left.many': 'Még {n} próbálkozás a szünetig.',
+  'pin.left.other': 'Még {n} próbálkozás a szünetig.',
+  'pin.lockTitle': 'Írja be a PIN-kódot',
+  'pin.forgot': 'Elfelejtette a PIN-kódot?',
+  'pin.forgotTitle': 'Elfelejtette a PIN-kódot?',
+  'pin.forgotText':
+    'A PIN-kód nem állítható vissza. Az egyetlen megoldás: törölni az alkalmazás összes adatát ezen a telefonon, és újrakezdeni. Ha van exportfájl – Önnél vagy a másik telefonon –, az adatok abból visszatérnek. Fájl nélkül végleg elvesznek.',
+  'pin.erase': 'Adatok törlése',
+  'pin.eraseTitle': 'Törli az összes adatot ezen a telefonon?',
+  'pin.eraseText':
+    'Ez nem vonható vissza. A tételek, a terv, a gyűjtések és a beállítások eltűnnek erről a telefonról. A másik telefonon és a mentett fájlokban semmi sem változik.',
+  'pin.eraseConfirm': 'Mindent törlök',
+  'pin.done.set': 'A PIN-kód bekapcsolva.',
+  'pin.done.changed': 'A PIN-kód megváltozott.',
+  'pin.done.removed': 'A PIN-kód kikapcsolva.',
+  'pin.about':
+    'A PIN-kód elzárja az alkalmazást az idegen szemek elől. Indításkor kéri, és akkor is, ha több mint {seconds} másodperc után tér vissza az alkalmazásba.',
+  'pin.on': 'A PIN-kód be van kapcsolva',
+  'pin.onDetail': 'számjegyek: {n}',
+  'pin.change': 'PIN-kód módosítása',
+  'pin.remove': 'PIN-kód kikapcsolása',
+  'pin.enable': 'PIN-kód bekapcsolása',
+  'pin.warning':
+    'A PIN-kód nem titkosítja az adatokat, és nem állítható vissza. Ha elfelejti, az adatokat ezen a telefonon törölni kell, majd exportfájlból visszaállítani. A PIN-kód csak ezen a telefonon érvényes: a másikon külön kell bekapcsolni.',
+  'pin.enterCurrent': 'Írja be a jelenlegi PIN-kódot',
+  'pin.enterNew': 'Új PIN-kód',
+  'pin.repeat': 'Ismételje meg a PIN-kódot',
+  'pin.mismatch': 'A két PIN-kód nem egyezik. Írja be újra az új PIN-kódot.',
+  'pin.lengthHint': '{min}–{max} számjegy.',
 }

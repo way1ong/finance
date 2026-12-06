@@ -7,7 +7,6 @@ export const en: Dictionary = {
   'lang.hu': 'Magyar',
 
   'common.back': 'Back',
-  'common.stage': 'Stage {n}',
   'common.cancel': 'Cancel',
   'common.done': 'Done',
   'common.close': 'Close',
@@ -1067,4 +1066,42 @@ export const en: Dictionary = {
   'import.field.scenarioApplied': 'moved to the plan on {date}',
   'import.field.scenarioOpen': 'not moved',
   'import.field.noItems': 'none',
+
+  // PIN
+  'more.pinOn': 'on',
+  'more.pinOff': 'off',
+  'pin.entered': 'Digits entered: {n}',
+  'pin.wait': 'Too many wrong attempts. Wait {time}.',
+  'pin.wrong': 'Wrong PIN.',
+  'pin.left.one': '{n} attempt left before a pause.',
+  'pin.left.few': '{n} attempts left before a pause.',
+  'pin.left.many': '{n} attempts left before a pause.',
+  'pin.left.other': '{n} attempts left before a pause.',
+  'pin.lockTitle': 'Enter PIN',
+  'pin.forgot': 'Forgot your PIN?',
+  'pin.forgotTitle': 'Forgot your PIN?',
+  'pin.forgotText':
+    'A PIN cannot be recovered. The only way out is to erase all app data on this phone and start again. If there is an export file, on your phone or on the other one, the data comes back from it. Without a file it is gone for good.',
+  'pin.erase': 'Erase data',
+  'pin.eraseTitle': 'Erase all data on this phone?',
+  'pin.eraseText':
+    'This cannot be undone. Records, the plan, goals and settings on this phone will be gone. Nothing changes on the other phone or in saved files.',
+  'pin.eraseConfirm': 'Erase everything',
+  'pin.done.set': 'PIN is on.',
+  'pin.done.changed': 'PIN changed.',
+  'pin.done.removed': 'PIN is off.',
+  'pin.about':
+    'A PIN keeps the app away from other eyes. It is asked at launch and when you come back to the app after more than {seconds} seconds.',
+  'pin.on': 'PIN is on',
+  'pin.onDetail': 'digits: {n}',
+  'pin.change': 'Change PIN',
+  'pin.remove': 'Turn PIN off',
+  'pin.enable': 'Turn PIN on',
+  'pin.warning':
+    'A PIN does not encrypt the data and cannot be recovered. If you forget it, the data on this phone has to be erased and restored from an export file. The PIN works on this phone only: on the other phone it is turned on separately.',
+  'pin.enterCurrent': 'Enter the current PIN',
+  'pin.enterNew': 'New PIN',
+  'pin.repeat': 'Repeat the PIN',
+  'pin.mismatch': 'The PINs did not match. Enter the new PIN again.',
+  'pin.lengthHint': 'From {min} to {max} digits.',
 }

@@ -9,7 +9,6 @@ export const uk = {
   'lang.hu': 'Magyar',
 
   'common.back': 'Назад',
-  'common.stage': 'Етап {n}',
   'common.cancel': 'Скасувати',
   'common.done': 'Готово',
   'common.close': 'Закрити',
@@ -1065,6 +1064,44 @@ export const uk = {
   'import.field.scenarioApplied': 'перенесено в план {date}',
   'import.field.scenarioOpen': 'не перенесено',
   'import.field.noItems': 'немає',
+
+  // PIN
+  'more.pinOn': 'увімкнено',
+  'more.pinOff': 'вимкнено',
+  'pin.entered': 'Введено цифр: {n}',
+  'pin.wait': 'Забагато невдалих спроб. Зачекайте {time}.',
+  'pin.wrong': 'Неправильний PIN.',
+  'pin.left.one': 'Лишилась {n} спроба до паузи.',
+  'pin.left.few': 'Лишилось {n} спроби до паузи.',
+  'pin.left.many': 'Лишилось {n} спроб до паузи.',
+  'pin.left.other': 'Лишилось {n} спроби до паузи.',
+  'pin.lockTitle': 'Введіть PIN',
+  'pin.forgot': 'Забули PIN?',
+  'pin.forgotTitle': 'Забули PIN?',
+  'pin.forgotText':
+    'Відновити PIN неможливо. Єдиний вихід — стерти всі дані застосунку на цьому телефоні й почати знову. Якщо є файл експорту — у вас або на другому телефоні, — дані повернуться з нього. Без файлу вони зникнуть назавжди.',
+  'pin.erase': 'Стерти дані',
+  'pin.eraseTitle': 'Стерти всі дані на цьому телефоні?',
+  'pin.eraseText':
+    'Цю дію не можна скасувати. Записи, план, збори й налаштування на цьому телефоні зникнуть. На другому телефоні й у збережених файлах нічого не зміниться.',
+  'pin.eraseConfirm': 'Стерти все',
+  'pin.done.set': 'PIN увімкнено.',
+  'pin.done.changed': 'PIN змінено.',
+  'pin.done.removed': 'PIN вимкнено.',
+  'pin.about':
+    'PIN закриває застосунок від чужих очей. Його питають на запуску і тоді, коли ви повертаєтесь до застосунку пізніше, ніж за {seconds} секунд.',
+  'pin.on': 'PIN увімкнено',
+  'pin.onDetail': 'цифр: {n}',
+  'pin.change': 'Змінити PIN',
+  'pin.remove': 'Вимкнути PIN',
+  'pin.enable': 'Увімкнути PIN',
+  'pin.warning':
+    'PIN не шифрує дані й не відновлюється. Якщо забудете його, дані на цьому телефоні доведеться стерти й повернути з файлу експорту. PIN діє лише на цьому телефоні: на другому його вмикають окремо.',
+  'pin.enterCurrent': 'Введіть чинний PIN',
+  'pin.enterNew': 'Новий PIN',
+  'pin.repeat': 'Повторіть PIN',
+  'pin.mismatch': 'PIN не збігся. Введіть новий PIN ще раз.',
+  'pin.lengthHint': 'Від {min} до {max} цифр.',
 } as const
 
 export type MessageKey = keyof typeof uk

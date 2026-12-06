@@ -3199,3 +3199,143 @@ button.change-row:active {
   text-align: center;
   color: var(--muted);
 }
+
+/* ---------- PIN ---------- */
+
+/* Заставка й екран входу закривають усе під собою разом з обоями й відкритими вікнами. */
+.lock {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  text-align: center;
+}
+
+/* Вміст посередині, а на низькому екрані прокручується й не обрізається згори. */
+.lock::before,
+.lock::after {
+  content: '';
+  flex: 1;
+}
+
+/* Застосунку під заставкою не видно, його не торкнутися й не почути читачем екрана. */
+#root.under-lock > :not(.lock) {
+  visibility: hidden;
+}
+
+.lock-icon {
+  flex: none;
+  border-radius: 18px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.lock h1 {
+  margin: 16px 0 0;
+  font-size: 1.3rem;
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 20px 0 0;
+}
+
+.pin-dot {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.pin-dot.filled {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.pin-pad {
+  width: 100%;
+  max-width: 300px;
+  margin: 20px auto 0;
+  gap: 10px;
+}
+
+.pin-pad button {
+  min-height: 58px;
+  font-size: 1.5rem;
+}
+
+/* Місце під повідомлення тримається завжди: клавіші не стрибають, коли воно з'являється. */
+.pin-message {
+  min-height: 2.8em;
+  max-width: 300px;
+  margin: 12px auto 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.pin-message.error {
+  color: var(--danger);
+}
+
+.lock-forgot {
+  flex: none;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.pin-card {
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.pin-card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+/* На білій картці клавіші мають власне тло, інакше це просто цифри. */
+.pin-card .pin-pad button {
+  min-height: 50px;
+  background: var(--bg);
+}
+
+.lock .dialog {
+  text-align: left;
+}
+
+.pin-card .notice {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.pin-card > .button {
+  margin-top: 8px;
+}
+
+.pin-actions {
+  display: flex;
+  gap: 10px;
+  max-width: 300px;
+  margin: 8px auto 0;
+}
+
+.pin-actions > * {
+  flex: 1;
+}
+
+.lock:focus-visible {
+  outline: none;
+}

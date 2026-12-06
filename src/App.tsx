@@ -20,6 +20,7 @@ import { MemberFormScreen, MembersScreen } from './screens/Members'
 import { More } from './screens/More'
 import { Onboarding } from './screens/Onboarding'
 import { Overview } from './screens/Overview'
+import { PinScreen } from './screens/Pin'
 import { planScreen } from './screens/Plan'
 import { RecordForm } from './screens/RecordForm'
 import { Records } from './screens/Records'
@@ -58,6 +59,8 @@ function moreScreen({ rest, query }: Route): ReactNode {
       return item === 'check' ? <BalanceCheckScreen id={sub} /> : <HouseholdScreen />
     case 'exchange':
       return item === 'import' ? <ImportScreen /> : <ExchangeScreen />
+    case 'pin':
+      return <PinScreen />
     default:
       return <More />
   }

@@ -63,6 +63,10 @@ export type LocalSettingKey =
   | 'restoredFrom'
   /** Поради, сховані до кінця бюджетного місяця: ключ поради → місяць. */
   | 'hiddenAdvice'
+  /** PIN застосунку: повільний геш із сіллю й довжина (`services/lock.ts`). Немає — PIN вимкнено. */
+  | 'pin'
+  /** Невдалі спроби ввести PIN поспіль і час останньої. */
+  | 'pinAttempts'
 
 /** Власні фото для обоїв. Лише на цьому телефоні. */
 export interface WallpaperPhoto {

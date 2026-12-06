@@ -9,6 +9,7 @@ import { useSettings } from '../app/settings'
 import { ListRow } from '../components/ListRow'
 import { Page, Section } from '../components/Page'
 import { dateTime } from '../lib/format'
+import { isStoredPin } from '../services/lock'
 import { storageState, type StorageState } from '../services/startup'
 
 const STORAGE_TEXT = {
@@ -28,6 +29,7 @@ export function More() {
   const { wallpaper } = useSettings()
   const { household, members, me } = useData()
   const lastExportAt = useLocal<string>('lastExportAt')
+  const pin = useLocal<unknown>('pin')
   const { check, checkForUpdate, offlineReady, needRefresh, applyUpdate } = usePwa()
   const [storage, setStorage] = useState<StorageState>('unknown')
 
@@ -59,7 +61,13 @@ export function More() {
           chevron
           onClick={() => navigate('more/wallpaper')}
         />
-        <ListRow icon="lock" label={t('more.pin')} value={t('common.stage', { n: 6 })} disabled />
+        <ListRow
+          icon="lock"
+          label={t('more.pin')}
+          value={pin === undefined ? undefined : t(isStoredPin(pin) ? 'more.pinOn' : 'more.pinOff')}
+          chevron
+          onClick={() => navigate('more/pin')}
+        />
       </Section>
 
       <Section title={t('more.data')}>
