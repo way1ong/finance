@@ -8,6 +8,7 @@ const SECTIONS = [
   { key: 'goals', path: 'plan/goals' },
   { key: 'limits', path: 'plan/limits' },
   { key: 'forecast', path: 'plan/forecast' },
+  { key: 'scenarios', path: 'plan/scenarios' },
 ] as const
 
 export type PlanSection = (typeof SECTIONS)[number]['key']
@@ -17,7 +18,7 @@ export function PlanTabs({ active }: { active: PlanSection }) {
   const { t } = useI18n()
   const activeRef = useRef<HTMLButtonElement>(null)
 
-  // П'ять розділів на вузькому екрані не вміщаються в ряд: вибраний має бути видно без прокрутки.
+  // Шість розділів на вузькому екрані не вміщаються в ряд: вибраний має бути видно без прокрутки.
   useEffect(() => {
     activeRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [active])

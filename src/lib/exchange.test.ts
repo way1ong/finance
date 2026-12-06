@@ -14,6 +14,7 @@ import {
   upgradeTablesToV2,
   upgradeTablesToV3,
   upgradeTablesToV4,
+  upgradeTablesToV5,
   type ExportFile,
 } from './exchange'
 import { generateFakeData } from './fakeData'
@@ -30,9 +31,15 @@ const file = buildExport(data.tables, meta)
 const clone = (): ExportFile => JSON.parse(serializeExport(file)) as ExportFile
 const parse = (value: unknown) => parseExport(typeof value === 'string' ? value : JSON.stringify(value))
 
-/** Таблиці такими, якими вони були у форматі 3: без зборів, записи ще не знають про збір. */
+/** Таблиці такими, якими вони були у форматі 4: без сценаріїв «Що якби». */
+function toV4(tables: Tables): Omit<Tables, 'scenarios'> {
+  const { scenarios: _scenarios, ...rest } = tables
+  return rest
+}
+
+/** Таблиці такими, якими вони були у форматі 3: ще й без зборів, записи ще не знають про збір. */
 function toV3(tables: Tables): Record<string, unknown[]> {
-  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = tables
+  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = toV4(tables)
   return { ...rest, transactions: transactions.map(({ goalId: _goal, ...t }) => t) }
 }
 
@@ -173,6 +180,138 @@ describe('parseExport', () => {
     const result = parse(extra)
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.file.tables.members[0]).not.toHaveProperty('extra')
+  })
+})
+
+describe('файл формату 4', () => {
+  const old = buildLegacyExport(toV4(data.tables), 4, meta)
+
+  it('вигадані дані мають сценарії з усіма видами змін', () => {
+    const types = new Set(data.tables.scenarios.flatMap((s) => s.items.map((item) => item.type)))
+    expect(data.tables.scenarios.length).toBeGreaterThan(1)
+    expect([...types].sort()).toEqual(['add', 'amount', 'stop'])
+  })
+
+  it('копія перед оновленням не має сценаріїв', () => {
+    expect(old.formatVersion).toBe(4)
+    expect(Object.keys(old.tables).sort()).toEqual([
+      'balanceChecks',
+      'budgets',
+      'categories',
+      'goalEntries',
+      'goals',
+      'household',
+      'members',
+      'occurrences',
+      'planItems',
+      'rates',
+      'transactions',
+    ])
+  })
+
+  it('відкривається: сценаріїв немає, решта без змін', () => {
+    const result = parse(old)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(result.file.tables).toEqual({ ...data.tables, scenarios: [] })
+  })
+
+  it('файл формату 5 без таблиці сценаріїв не добудовується', () => {
+    const result = parse({ ...old, formatVersion: 5 })
+    expect(!result.ok && result.reason).toBe('invalid')
+  })
+
+  it('upgradeTablesToV5 не чіпає вже оновлених таблиць і чужих значень', () => {
+    const upgraded = upgradeTablesToV5(data.tables as unknown as Record<string, unknown>)
+    expect(upgraded.scenarios).toBe(data.tables.scenarios)
+    expect(upgraded.planItems).toBe(data.tables.planItems)
+    expect(upgradeTablesToV5({ members: 'x' })).toEqual({ members: 'x', scenarios: [] })
+  })
+})
+
+describe('сценарії у файлі', () => {
+  const first = () => {
+    const copy = clone()
+    return { copy, scenario: copy.tables.scenarios[0]! }
+  }
+  const itemOf = <T extends 'add' | 'stop' | 'amount'>(copy: ExportFile, type: T) => {
+    for (const scenario of copy.tables.scenarios) {
+      const found = scenario.items.find((item) => item.type === type)
+      if (found) return found as Extract<(typeof scenario.items)[number], { type: T }>
+    }
+    throw new Error(`немає зміни ${type}`)
+  }
+
+  it('файл із вигаданими сценаріями проходить перевірку й повертається таким самим', () => {
+    const result = parse(serializeExport(file))
+    expect(result.ok && result.file.tables.scenarios).toEqual(data.tables.scenarios)
+  })
+
+  it('горизонт — лише 3, 6 або 12 місяців', () => {
+    for (const months of [3, 6, 12]) {
+      const { copy, scenario } = first()
+      ;(scenario as { horizonMonths: number }).horizonMonths = months
+      expect(parse(copy).ok).toBe(true)
+    }
+    for (const months of [0, 1, 4, 24, 6.5]) {
+      const { copy, scenario } = first()
+      ;(scenario as { horizonMonths: number }).horizonMonths = months
+      expect(parse(copy).ok).toBe(false)
+    }
+  })
+
+  it('назва сценарію не порожня', () => {
+    const { copy, scenario } = first()
+    scenario.name = ''
+    expect(parse(copy).ok).toBe(false)
+  })
+
+  it('зміна має відомий вид і всі свої поля', () => {
+    const unknown = clone()
+    ;(itemOf(unknown, 'stop') as { type: string }).type = 'pause'
+    expect(parse(unknown).ok).toBe(false)
+    const noMonth = clone()
+    delete (itemOf(noMonth, 'stop') as { fromMonth?: string }).fromMonth
+    expect(parse(noMonth).ok).toBe(false)
+    const badMonth = clone()
+    itemOf(badMonth, 'amount').fromMonth = '2027-13'
+    expect(parse(badMonth).ok).toBe(false)
+  })
+
+  it('сума нового платежу й нова сума — цілі й більші за нуль', () => {
+    for (const amount of [0, -100, 10.5]) {
+      const added = clone()
+      itemOf(added, 'add').amount = amount
+      expect(parse(added).ok).toBe(false)
+      const changed = clone()
+      itemOf(changed, 'amount').amount = amount
+      expect(parse(changed).ok).toBe(false)
+    }
+  })
+
+  it('дати нового платежу — календарні', () => {
+    const bad = clone()
+    itemOf(bad, 'add').schedule.anchorDate = '2027-02-30'
+    expect(parse(bad).ok).toBe(false)
+    const end = clone()
+    itemOf(end, 'add').endDate = '2027-04-31'
+    expect(parse(end).ok).toBe(false)
+  })
+
+  it('дві зміни сценарію не можуть мати той самий ідентифікатор', () => {
+    const { copy, scenario } = first()
+    expect(scenario.items.length).toBeGreaterThan(1)
+    scenario.items[1]!.id = scenario.items[0]!.id
+    expect(parse(copy).ok).toBe(false)
+  })
+
+  it('дата перенесення в план — календарна дата або її немає', () => {
+    const { copy, scenario } = first()
+    scenario.appliedDate = '2026-12-05'
+    expect(parse(copy).ok).toBe(true)
+    scenario.appliedDate = '2026-12-32'
+    expect(parse(copy).ok).toBe(false)
   })
 })
 

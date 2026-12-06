@@ -35,6 +35,8 @@ import {
   type Member,
   type Occurrence,
   type PlanItem,
+  type Scenario,
+  type ScenarioItem,
   type Tables,
   type Transaction,
 } from './model'
@@ -173,6 +175,28 @@ const goalEntry = (id: string, goalId: string, rev: string, baseRev: string | nu
   date: '2026-12-02',
   amount: 50_000,
   note: '',
+  ...over,
+})
+
+const addItem = (id: string, over: Partial<Extract<ScenarioItem, { type: 'add' }>> = {}): ScenarioItem => ({
+  type: 'add',
+  id,
+  name: id,
+  kind: 'expense',
+  categoryId: 'preset.expense.loans',
+  memberId: null,
+  amount: 62_000,
+  schedule: { unit: 'month', every: 1, anchorDate: '2027-01-15', weekendShift: 'none' },
+  endDate: null,
+  ...over,
+})
+
+const scenario = (id: string, rev: string, baseRev: string | null, over: Partial<Scenario> = {}): Scenario => ({
+  ...sync(id, rev, baseRev),
+  name: id,
+  horizonMonths: 12,
+  items: [],
+  appliedDate: null,
   ...over,
 })
 
@@ -751,6 +775,105 @@ describe('цілісність після злиття', () => {
     expect(state(result.tables.categories)).toEqual({ travel: 'archived', gone: 'deleted' })
     expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
     expect(result.revived).toBe(2)
+  })
+
+  it('сценарій тягне за собою типи й персонажів нових платежів і платежі, які він змінює', () => {
+    const incoming = tables({
+      members: [member('eve', 'm1', null), member('unused', 'm2', null)],
+      categories: [category('car', 'c1', null), category('home', 'c2', null), category('other', 'c3', null)],
+      planItems: [planItem('rent', 'p1', null, { categoryId: 'home' }), planItem('gym', 'p2', null, { categoryId: 'other' })],
+      scenarios: [
+        scenario('newCar', 's1', null, {
+          items: [
+            addItem('loan', { categoryId: 'car', memberId: 'eve' }),
+            { type: 'amount', id: 'cheaper', planItemId: 'rent', fromMonth: '2027-03', amount: 250_000 },
+          ],
+        }),
+        scenario('noGym', 's2', null, { items: [{ type: 'stop', id: 'stop', planItemId: 'gym', fromMonth: '2027-01' }] }),
+      ],
+    })
+    const plan = planMerge(tables(), incoming)
+    const key = (id: string) => plan.items.find((item) => item.incoming.id === id)!.key
+
+    // Прийнято лише перший сценарій: разом із ним приходять тип, персонаж і платіж, який він змінює.
+    const firstOnly = resolveChoices(plan, pick(plan, (item) => (item.incoming.id === 'newCar' ? 'accept' : 'skip')))
+    expect(firstOnly.get(key('car'))).toBe('accept')
+    expect(firstOnly.get(key('eve'))).toBe('accept')
+    expect(firstOnly.get(key('rent'))).toBe('accept')
+    expect(firstOnly.get(key('home'))).toBe('accept')
+    expect(firstOnly.get(key('gym'))).toBe('skip')
+    expect(firstOnly.get(key('other'))).toBe('skip')
+    expect(firstOnly.get(key('unused'))).toBe('skip')
+    expect(firstOnly.get(key('noGym'))).toBe('skip')
+
+    const result = applyMerge(tables(), incoming, pick(plan, (item) => (item.incoming.id === 'noGym' ? 'accept' : 'skip')), stamp())
+    expect(result.tables.scenarios.map((row) => row.id)).toEqual(['noGym'])
+    expect(result.tables.planItems.map((row) => row.id)).toEqual(['gym'])
+    expect(result.tables.categories.map((row) => row.id)).toEqual(['other'])
+    expect(result.tables.members).toEqual([])
+  })
+
+  it('тип і персонаж нового платежу в чинному сценарії повертаються в архів; видалений сценарій їх не тримає', () => {
+    const local = tables({
+      members: [member('eve', 'm0', 'm0'), member('guest', 'g0', 'g0')],
+      categories: [category('car', 'c0', 'c0'), category('gone', 'x0', 'x0')],
+      scenarios: [
+        scenario('newCar', 's1', null, { items: [addItem('loan', { categoryId: 'car', memberId: 'eve' })], appliedDate: '2026-12-01' }),
+        scenario('old', 's2', null, { items: [addItem('boat', { categoryId: 'gone', memberId: 'guest' })], deleted: true }),
+      ],
+    })
+    const theirs = tables({
+      members: [member('eve', 'm1', 'm0', { deleted: true }), member('guest', 'g1', 'g0', { deleted: true })],
+      categories: [category('car', 'c1', 'c0', { deleted: true }), category('gone', 'x1', 'x0', { deleted: true })],
+    })
+    const result = applyMerge(local, theirs, acceptAll(planMerge(local, theirs)), stamp())
+    const state = (rows: readonly { id: string; deleted: boolean; archived: boolean }[]) =>
+      Object.fromEntries(rows.map((r) => [r.id, r.deleted ? 'deleted' : r.archived ? 'archived' : 'alive']))
+    expect(state(result.tables.categories)).toEqual({ car: 'archived', gone: 'deleted' })
+    expect(state(result.tables.members)).toEqual({ eve: 'archived', guest: 'deleted' })
+    expect(result.revived).toBe(2)
+  })
+
+  it('сценарій змінено на обох телефонах — конфлікт цілого сценарію; різні сценарії просто складаються', () => {
+    const local = tables({
+      scenarios: [scenario('shared', 'a1', 's0', { items: [addItem('mine')] }), scenario('onlyMine', 'x1', null)],
+    })
+    const theirs = tables({
+      scenarios: [scenario('shared', 'b1', 's0', { horizonMonths: 6 }), scenario('onlyTheirs', 'y1', null, { items: [addItem('theirs')] })],
+    })
+    const plan = planMerge(local, theirs)
+    const shared = plan.items.find((item) => item.incoming.id === 'shared')!
+    expect(shared.group).toBe('conflict')
+    expect(differingFields(shared.local!, shared.incoming).sort()).toEqual(['horizonMonths', 'items'])
+    expect(plan.items.find((item) => item.incoming.id === 'onlyTheirs')!.group).toBe('new')
+
+    const mine = applyMerge(local, theirs, { ...acceptAll(plan), [shared.key]: 'keep' }, stamp())
+    const kept = mine.tables.scenarios.find((row) => row.id === 'shared')!
+    expect(kept.items.map((item) => item.id)).toEqual(['mine'])
+    expect(kept.horizonMonths).toBe(12)
+    expect(kept.baseRev).toBe('b1')
+    expect(mine.tables.scenarios.map((row) => row.id).sort()).toEqual(['onlyMine', 'onlyTheirs', 'shared'])
+
+    const their = applyMerge(local, theirs, { ...acceptAll(plan), [shared.key]: 'accept' }, stamp())
+    expect(their.tables.scenarios.find((row) => row.id === 'shared')).toMatchObject({ horizonMonths: 6, items: [], rev: 'b1' })
+  })
+
+  it('перенесений на іншому телефоні сценарій — звичайна зміна, а нові платежі з нього приходять тим самим файлом', () => {
+    const draft = scenario('newCar', 's0', 's0', { items: [addItem('loan', { categoryId: 'preset.expense.housing' })] })
+    const local = tables({ scenarios: [draft] })
+    const theirs = tables({
+      scenarios: [{ ...draft, rev: 's1', appliedDate: '2026-12-05' }],
+      // Новий платіж має ідентифікатор пункту сценарію.
+      planItems: [planItem('loan', 'p1', null, { name: 'loan', amounts: [{ fromMonth: FIRST_MONTH, amount: 62_000 }] })],
+    })
+    const plan = planMerge(local, theirs)
+    expect(plan.items.map((item) => [item.table, item.group])).toEqual([
+      ['planItems', 'new'],
+      ['scenarios', 'changed'],
+    ])
+    const result = applyMerge(local, theirs, acceptAll(plan), stamp())
+    expect(result.tables.scenarios[0]!.appliedDate).toBe('2026-12-05')
+    expect(result.tables.planItems.map((row) => row.id)).toEqual(['loan'])
   })
 
   it('збір змінено на обох телефонах — конфлікт; внески з обох телефонів просто складаються', () => {

@@ -7,12 +7,14 @@ import {
   type Member,
   type Occurrence,
   type PlanItem,
+  type Scenario,
   type SyncFields,
   type TableName,
   type Tables,
   type Transaction,
 } from './model'
 import { bumpRev, deleteRecord, undeleteRecord, type Stamp } from './record'
+import { scenarioHolds } from './scenario'
 
 /**
  * Злиття файлу обміну з базою телефона (розділ «Обмін файлом і злиття» в SPEC.md).
@@ -152,7 +154,8 @@ const TABLE_ORDER: Record<TableName, number> = {
   occurrences: 7,
   goals: 8,
   goalEntries: 9,
-  transactions: 10,
+  scenarios: 10,
+  transactions: 11,
 }
 
 /**
@@ -308,7 +311,7 @@ export function acceptAll(plan: MergePlan, choices: MergeChoices = {}): Record<s
 /**
  * Записи, без яких запис показувався б із «Невідомо» або нічого не означав би:
  * тип, персонаж, батьківський тип, автор, для оплати й винятку — сам плановий платіж,
- * для внеску й витрати зі збору — сам збір.
+ * для внеску й витрати зі збору — сам збір, для сценарію — типи, персонажі й платежі його пунктів.
  */
 function referencesOf(table: TableName, record: AnyRecord): string[] {
   const member = (id: string | null | undefined) => (id ? [`members:${id}`] : [])
@@ -338,6 +341,12 @@ function referencesOf(table: TableName, record: AnyRecord): string[] {
     return [`categories:${g.categoryId}`, ...member(g.memberId), ...authors]
   }
   if (table === 'goalEntries') return [`goals:${(record as GoalEntry).goalId}`, ...authors]
+  if (table === 'scenarios') {
+    const refs = (record as Scenario).items.flatMap((item) =>
+      item.type === 'add' ? [`categories:${item.categoryId}`, ...member(item.memberId)] : [`planItems:${item.planItemId}`],
+    )
+    return [...new Set(refs), ...authors]
+  }
   if (table === 'balanceChecks') return authors
   return []
 }
@@ -465,6 +474,17 @@ function reviveUsed(state: Working, put: (table: TableName, record: AnyRecord) =
     if (t.deleted) continue
     usedCategories.add(t.categoryId)
     for (const id of [t.memberId, t.createdBy, t.updatedBy]) if (id) usedMembers.add(id)
+  }
+  // Так само й пункти «додати» чинних сценаріїв, і автори самих сценаріїв.
+  const scenarios = [...state.scenarios.values()] as Scenario[]
+  for (const held of scenarioHolds(scenarios)) {
+    if (held.deleted) continue
+    usedCategories.add(held.categoryId)
+    if (held.memberId) usedMembers.add(held.memberId)
+  }
+  for (const scenario of scenarios) {
+    if (scenario.deleted) continue
+    for (const id of [scenario.createdBy, scenario.updatedBy]) if (id) usedMembers.add(id)
   }
   let revived = 0
   const revive = (table: 'categories' | 'members', id: string) => {

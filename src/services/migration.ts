@@ -18,6 +18,22 @@ const LEGACY: Record<number, { formatVersion: number; tables: readonly string[] 
     formatVersion: 3,
     tables: ['members', 'categories', 'transactions', 'planItems', 'occurrences', 'budgets', 'rates', 'balanceChecks', 'household'],
   },
+  5: {
+    formatVersion: 4,
+    tables: [
+      'members',
+      'categories',
+      'transactions',
+      'planItems',
+      'occurrences',
+      'budgets',
+      'goals',
+      'goalEntries',
+      'rates',
+      'balanceChecks',
+      'household',
+    ],
+  },
 }
 
 export interface PendingMigration {

@@ -21,18 +21,30 @@ import { GoalFormScreen, GoalScreen, GoalsScreen } from './Goals'
 import { LimitFormScreen, LimitsScreen } from './Limits'
 import { PlanItemFormScreen } from './PlanItemForm'
 import { PlanItemsScreen } from './PlanItems'
+import { ScenarioScreen } from './Scenario'
+import { ScenarioItemFormScreen } from './ScenarioItemForm'
+import { CompareScreen, ScenarioFormScreen, ScenariosScreen } from './Scenarios'
 
 /** Скільки місяців показує календар платежів, разом із поточним. */
 const CALENDAR_MONTHS = 12
 
 /**
  * Екран вкладки «План» за рештою шляху: `plan/items`, `plan/item/<id>`, `plan/goals`, `plan/goal/<id>`,
- * `plan/goal/<id>/edit`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`.
+ * `plan/goal/<id>/edit`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`, `plan/scenarios`,
+ * `plan/scenario/<id>`, `plan/scenario/<id>/edit`, `plan/scenario/<id>/item/<пункт>`, `plan/compare`.
  */
 export function planScreen({ rest, query }: Route): ReactNode {
-  const [section, item, sub] = rest
+  const [section, item, sub, part] = rest
   const id = item === 'new' ? undefined : item
   switch (section) {
+    case 'scenarios':
+      return <ScenariosScreen />
+    case 'scenario':
+      if (!id || sub === 'edit') return <ScenarioFormScreen id={id} />
+      if (sub === 'item') return <ScenarioItemFormScreen scenarioId={id} itemId={part === 'new' ? undefined : part} />
+      return <ScenarioScreen id={id} />
+    case 'compare':
+      return <CompareScreen />
     case 'items':
       return <PlanItemsScreen />
     case 'item':

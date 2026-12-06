@@ -1,6 +1,6 @@
 import type { AmountRule } from './amounts'
 import type { IsoDate } from './date'
-import type { MonthStartRule } from './month'
+import type { MonthKey, MonthStartRule } from './month'
 import type { ReserveRule } from './reserve'
 
 /**
@@ -175,6 +175,47 @@ export interface GoalEntry extends SyncFields {
   note: string
 }
 
+/**
+ * Пункт сценарію «Що якби»: умовна зміна плану. Що з неї виходить у плані й прогнозі, рахує `scenario.ts`.
+ */
+export type ScenarioItem =
+  /** Нова витрата чи надходження: разове на дату або з розкладом і останньою датою. Сума — у базовій валюті. */
+  | {
+      type: 'add'
+      /** UUID пункту. Після перенесення в план це `id` планового платежу: вдруге той самий платіж не створюється. */
+      id: string
+      name: string
+      kind: Kind
+      categoryId: string
+      /** Чий платіж; `null` — «Спільне». */
+      memberId: string | null
+      amount: number
+      schedule: Schedule
+      /** Остання дата за розкладом; `null` — без кінця. Для разового — завжди `null`. */
+      endDate: IsoDate | null
+    }
+  /** Наявний плановий платіж вимкнено з бюджетного місяця `fromMonth`. */
+  | { type: 'stop'; id: string; planItemId: string; fromMonth: MonthKey }
+  /** Нова сума наявного планового платежу з бюджетного місяця `fromMonth`, у валюті платежу. */
+  | { type: 'amount'; id: string; planItemId: string; fromMonth: MonthKey; amount: number }
+
+export type ScenarioItemType = ScenarioItem['type']
+
+export const SCENARIO_HORIZONS = [3, 6, 12] as const
+/** Найбільше пунктів в одному сценарії. */
+export const SCENARIO_ITEMS_MAX = 50
+export type ScenarioHorizon = (typeof SCENARIO_HORIZONS)[number]
+
+/** Сценарій «Що якби»: набір умовних змін, накладений на прогноз. Справжніх записів і плану він не змінює. */
+export interface Scenario extends SyncFields {
+  name: string
+  /** На скільки місяців уперед показується результат. */
+  horizonMonths: ScenarioHorizon
+  items: ScenarioItem[]
+  /** День, коли пункти сценарію перенесено в план; `null` — ще ні. Перенесений сценарій більше не рахується. */
+  appliedDate: IsoDate | null
+}
+
 /** Курс валюти, введений вручну: діє з `fromDate` до наступного запису цієї валюти. */
 export interface Rate extends SyncFields {
   currency: string
@@ -222,6 +263,7 @@ export interface Tables {
   budgets: Budget[]
   goals: Goal[]
   goalEntries: GoalEntry[]
+  scenarios: Scenario[]
   rates: Rate[]
   balanceChecks: BalanceCheck[]
   household: Household[]
@@ -236,6 +278,7 @@ export const TABLE_NAMES = [
   'budgets',
   'goals',
   'goalEntries',
+  'scenarios',
   'rates',
   'balanceChecks',
   'household',

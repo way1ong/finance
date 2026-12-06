@@ -106,6 +106,32 @@ export function upcomingDates(schedule: Schedule, endDate: IsoDate | null, from:
     .map((date) => shiftWeekend(date, schedule.weekendShift))
 }
 
+/** Найбільша кількість платежів, яку можна задати числом: 50 років щомісячних платежів. */
+export const PAYMENTS_MAX = 600
+
+/** Найбільший проміжок між сусідніми датами розкладу, у днях. */
+function longestStep(schedule: Schedule): number {
+  if (schedule.unit === 'week') return 7 * stepOf(schedule)
+  return (schedule.unit === 'year' ? 366 : 31) * stepOf(schedule)
+}
+
+/**
+ * Дата платежу з номером `count` за розкладом (перший — `anchorDate`): остання дата кредиту
+ * на `count` платежів. `null` для разового розкладу й для числа поза межами `1…PAYMENTS_MAX`.
+ */
+export function paymentDate(schedule: Schedule, count: number): IsoDate | null {
+  if (schedule.unit === 'once' || !Number.isInteger(count) || count < 1 || count > PAYMENTS_MAX) return null
+  const dates = scheduleDates(schedule, schedule.anchorDate, addDays(schedule.anchorDate, count * longestStep(schedule)))
+  return dates[count - 1] ?? null
+}
+
+/** Скільки дат розкладу від першої до `endDate` включно; `null` — без кінця або більше, ніж `PAYMENTS_MAX`. */
+export function paymentsCount(schedule: Schedule, endDate: IsoDate | null): number | null {
+  if (schedule.unit === 'once' || endDate === null) return null
+  const count = scheduleDates(schedule, schedule.anchorDate, endDate).length
+  return count <= PAYMENTS_MAX ? count : null
+}
+
 /** Період у місяцях: раз на скільки місяців платіж. Тижневий і разовий періоду в місяцях не мають. */
 export function periodMonths(schedule: Schedule): number | null {
   if (schedule.unit === 'month') return stepOf(schedule)

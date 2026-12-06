@@ -6,6 +6,9 @@ import {
   firstDate,
   isScheduled,
   itemDates,
+  PAYMENTS_MAX,
+  paymentDate,
+  paymentsCount,
   periodMonths,
   rhythmOf,
   scheduleDates,
@@ -154,6 +157,42 @@ describe('найближчі дати для підказки у формі', ()
     expect(upcomingDates(schedule('once', '2026-11-21'), null, '2026-12-05', 3)).toEqual([])
     expect(upcomingDates(schedule('year', '2024-03-14', 3), null, '2026-12-05', 2)).toEqual(['2027-03-14', '2030-03-14'])
     expect(upcomingDates(monthly, null, '2026-12-05', 0)).toEqual([])
+  })
+})
+
+describe('кількість платежів', () => {
+  it('дата платежу з номером — остання дата кредиту на стільки платежів', () => {
+    const monthly = schedule('month', '2027-01-10')
+    expect(paymentDate(monthly, 1)).toBe('2027-01-10')
+    expect(paymentDate(monthly, 24)).toBe('2028-12-10')
+    expect(paymentDate(schedule('month', '2027-01-31'), 2)).toBe('2027-02-28')
+    expect(paymentDate(schedule('month', '2027-01-10', 3), 4)).toBe('2027-10-10')
+    expect(paymentDate(schedule('week', '2027-01-04', 2), 3)).toBe('2027-02-01')
+    expect(paymentDate(schedule('year', '2027-03-14'), 5)).toBe('2031-03-14')
+    expect(paymentDate(monthly, PAYMENTS_MAX)).toBe('2076-12-10')
+  })
+
+  it('разовий розклад і число поза межами дати не мають', () => {
+    expect(paymentDate(schedule('once', '2027-01-10'), 1)).toBeNull()
+    expect(paymentDate(schedule('month', '2027-01-10'), 0)).toBeNull()
+    expect(paymentDate(schedule('month', '2027-01-10'), 2.5)).toBeNull()
+    expect(paymentDate(schedule('month', '2027-01-10'), PAYMENTS_MAX + 1)).toBeNull()
+  })
+
+  it('кількість дат до останньої дати — обернена дія', () => {
+    const monthly = schedule('month', '2027-01-10')
+    expect(paymentsCount(monthly, '2028-12-10')).toBe(24)
+    expect(paymentsCount(monthly, '2028-12-09')).toBe(23)
+    expect(paymentsCount(monthly, '2027-01-09')).toBe(0)
+    expect(paymentsCount(monthly, null)).toBeNull()
+    expect(paymentsCount(schedule('once', '2027-01-10'), '2027-01-10')).toBeNull()
+    expect(paymentsCount(schedule('week', '2027-01-04'), '2060-01-01')).toBeNull()
+    for (const count of [1, 7, 60, PAYMENTS_MAX]) {
+      for (const unit of ['week', 'month', 'year'] as const) {
+        const rule = schedule(unit, '2027-01-31', 2)
+        expect(paymentsCount(rule, paymentDate(rule, count))).toBe(count)
+      }
+    }
   })
 })
 

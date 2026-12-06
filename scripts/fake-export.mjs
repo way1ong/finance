@@ -50,7 +50,7 @@ try {
   const counts = countRecords(tables)
   console.log(`exports/${name}`)
   console.log(
-    `записи: ${counts.transactions}, персонажі: ${counts.members}, типи: ${counts.categories}, курси: ${counts.rates}, звірки: ${counts.balanceChecks}, план: ${counts.planItems}, винятки: ${counts.occurrences}, ліміти: ${counts.budgets}, збори: ${counts.goals}, внески: ${counts.goalEntries}`,
+    `записи: ${counts.transactions}, персонажі: ${counts.members}, типи: ${counts.categories}, курси: ${counts.rates}, звірки: ${counts.balanceChecks}, план: ${counts.planItems}, винятки: ${counts.occurrences}, ліміти: ${counts.budgets}, збори: ${counts.goals}, внески: ${counts.goalEntries}, сценарії: ${counts.scenarios}`,
   )
 } finally {
   await server.close()

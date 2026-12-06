@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react'
 import { db } from '../db/db'
 import { balanceOn } from '../lib/balance'
-import { forecast, type Forecast } from '../lib/forecast'
+import { forecast, type Forecast, type ForecastInput } from '../lib/forecast'
 import { buildGoalIndex, goalAttention, goalStates, goalsSaved, type GoalIndex, type GoalState } from '../lib/goals'
 import { alive, type Budget, type PlanItem } from '../lib/model'
 import { buildPlanIndex, needsAttention, type AttentionItem, type PlanContext, type PlanIndex } from '../lib/plan'
@@ -97,15 +97,18 @@ export function usePlan(): Plan | undefined {
   return useContext(PlanStore)
 }
 
-/** Прогноз залишку на 12 місяців; `undefined`, доки база читається. */
-export function useForecast(): Forecast | undefined {
+/**
+ * Усе, з чого рахується прогноз; `undefined`, доки база читається. З того самого рахуються
+ * й сценарії «Що якби»: вони це лише читають.
+ */
+export function useForecastInput(): ForecastInput | undefined {
   const plan = usePlan()
   const ledger = useLedger()
   const { household, monthStarts, reserveFund, categories } = useData()
   const today = useToday()
   return useMemo(() => {
     if (!plan || !ledger) return undefined
-    return forecast({
+    return {
       household,
       monthStarts,
       reserveFund,
@@ -117,8 +120,14 @@ export function useForecast(): Forecast | undefined {
       ctx: plan.ctx,
       goals: plan.goals,
       today,
-    })
+    }
   }, [plan, ledger, household, monthStarts, reserveFund, categories, today])
+}
+
+/** Прогноз залишку на 12 місяців; `undefined`, доки база читається. */
+export function useForecast(): Forecast | undefined {
+  const input = useForecastInput()
+  return useMemo(() => (input ? forecast(input) : undefined), [input])
 }
 
 /** Гроші на сьогодні: залишок і те, що в ньому вже зайняте. */

@@ -3,6 +3,7 @@ import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
 import { usePlan } from '../app/plan'
 import { scheduleText } from '../app/planText'
+import { useScenarioText } from '../app/scenarios'
 import { useFormat } from '../app/queries'
 import { useToday } from '../app/today'
 import { SHARED_EMOJI } from '../components/Avatar'
@@ -24,6 +25,7 @@ import type {
   Occurrence,
   PlanItem,
   Rate,
+  Scenario,
   TableName,
   Tables,
   Transaction,
@@ -92,6 +94,7 @@ export function useRecordText(file: Tables): RecordText {
   const fmt = useFormat()
   const today = useToday()
   const plan = usePlan()
+  const scenarioText = useScenarioText()
   const planItemById = plan?.index.itemById
   const goalById = plan?.goalIndex.goalById
   const base = household.baseCurrency
@@ -145,6 +148,16 @@ export function useRecordText(file: Tables): RecordText {
       const goal = side.goal(id)
       return goal ? `${goal.emoji || DEFAULT_GOAL_EMOJI} ${goal.name}` : t('common.unknown')
     }
+    /** Пункти сценарію, кожен своїм рядком. */
+    const scenarioItems = (scenario: Scenario, side: Side) =>
+      scenario.items.length === 0
+        ? t('import.field.noItems')
+        : scenario.items.map((item, index) => (
+            <Fragment key={item.id}>
+              {index > 0 && <br />}
+              {scenarioText.sentence(item, { category: side.category, planItem: side.planItem })}
+            </Fragment>
+          ))
     const scheduleLine = (item: PlanItem) => {
       const text = scheduleText(item.schedule, t, tn, locale)
       const shift = item.schedule.weekendShift
@@ -277,6 +290,21 @@ export function useRecordText(file: Tables): RecordText {
             amount: <span>{fmt.money(entry.amount, 'always')}</span>,
           }
         }
+        case 'scenarios': {
+          const scenario = record as Scenario
+          return {
+            emoji: '🔮',
+            title: scenario.name,
+            sub: [
+              t('import.scenario'),
+              tn('scenarios.changes', scenario.items.length),
+              tn('scenarios.months', scenario.horizonMonths),
+              scenario.appliedDate !== null && t('import.scenario.applied'),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }
+        }
         case 'household':
           return { emoji: '🏠', title: t('import.household'), sub: '' }
       }
@@ -368,6 +396,17 @@ export function useRecordText(file: Tables): RecordText {
         { fields: ['date'], label: 'form.date', show: (r) => longDate(r.date, locale) },
         { fields: ['amount'], label: 'form.amount', show: (r) => fmt.money(r.amount, 'always') },
         { fields: ['note'], label: 'form.note', show: (r) => r.note || EMPTY },
+      ],
+      scenarios: [
+        { fields: ['name'], label: 'plan.form.name', show: (r) => r.name },
+        { fields: ['horizonMonths'], label: 'import.field.horizon', show: (r) => tn('scenarios.months', r.horizonMonths) },
+        { fields: ['items'], label: 'import.field.scenarioItems', show: (r, side) => scenarioItems(r, side) },
+        {
+          fields: ['appliedDate'],
+          label: 'import.field.scenarioState',
+          show: (r) =>
+            r.appliedDate ? t('import.field.scenarioApplied', { date: longDate(r.appliedDate, locale) }) : t('import.field.scenarioOpen'),
+        },
       ],
       members: [
         { fields: ['name'], label: 'members.name', show: (r) => r.name },
@@ -465,7 +504,7 @@ export function useRecordText(file: Tables): RecordText {
     }
 
     return { describe, rows, created, changed }
-  }, [file, categoryById, memberById, planItemById, goalById, base, t, tn, locale, categoryName, fmt, today])
+  }, [file, categoryById, memberById, planItemById, goalById, base, t, tn, locale, categoryName, fmt, today, scenarioText])
 }
 
 function RecordLine({ view, note }: { view: RecordView; note?: string }) {

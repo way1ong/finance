@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import { upgradeTablesToV2, upgradeTablesToV3, upgradeTablesToV4 } from '../lib/exchange'
+import { upgradeTablesToV2, upgradeTablesToV3, upgradeTablesToV4, upgradeTablesToV5 } from '../lib/exchange'
 import type {
   BalanceCheck,
   Budget,
@@ -11,6 +11,7 @@ import type {
   Occurrence,
   PlanItem,
   Rate,
+  Scenario,
   Tables,
   Transaction,
 } from '../lib/model'
@@ -30,6 +31,8 @@ import type {
  *   копію перед ним застосунок пропонує так само.
  * Версія 5 (етап 3.1): таблиці зборів (`goals`, `goalEntries`) і поле `goalId` у записах.
  *   Перехід 4 → 5 дописує наявним записам `goalId: null`, не змінюючи їх версії `rev`.
+ * Версія 6 (етап 5): таблиця сценаріїв «Що якби» (`scenarios`).
+ *   Перехід 5 → 6 наявних записів не змінює, лише додає порожню таблицю.
  *
  * Кожна наступна версія, що змінює наявні записи, додає свій рядок у `LEGACY`
  * у `services/migration.ts`, щоб копію перед оновленням було з чого зібрати.
@@ -82,7 +85,7 @@ export interface Snapshot {
 }
 
 export const DB_NAME = 'finance'
-export const DB_VERSION = 5
+export const DB_VERSION = 6
 
 export class FinanceDb extends Dexie {
   local!: EntityTable<LocalSetting, 'key'>
@@ -95,6 +98,7 @@ export class FinanceDb extends Dexie {
   budgets!: EntityTable<Budget, 'id'>
   goals!: EntityTable<Goal, 'id'>
   goalEntries!: EntityTable<GoalEntry, 'id'>
+  scenarios!: EntityTable<Scenario, 'id'>
   rates!: EntityTable<Rate, 'id'>
   balanceChecks!: EntityTable<BalanceCheck, 'id'>
   household!: EntityTable<Household, 'id'>
@@ -147,7 +151,7 @@ export class FinanceDb extends Dexie {
             row.tables = upgradeTablesToV3(row.tables)
           })
       })
-    this.version(DB_VERSION)
+    this.version(5)
       .stores({
         goals: 'id',
         goalEntries: 'id',
@@ -167,6 +171,16 @@ export class FinanceDb extends Dexie {
           .toCollection()
           .modify((row) => {
             row.tables = upgradeTablesToV4(row.tables)
+          })
+      })
+    this.version(DB_VERSION)
+      .stores({ scenarios: 'id' })
+      .upgrade(async (tx) => {
+        await tx
+          .table<{ tables: Record<string, unknown> }>('snapshots')
+          .toCollection()
+          .modify((row) => {
+            row.tables = upgradeTablesToV5(row.tables)
           })
       })
   }

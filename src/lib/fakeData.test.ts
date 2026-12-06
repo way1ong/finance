@@ -14,6 +14,7 @@ import { dataStart } from './periods'
 import { buildPlanIndex, monthOccurrences, needsAttention, nextIncome, type PlanContext } from './plan'
 import { toBaseAmount } from './rates'
 import { reserveFor, reserveState } from './reserve'
+import { compareScenarios, runScenario } from './scenario'
 import { isScheduled, rhythmOf } from './schedule'
 import { setAsideLines, setAsideTotal } from './setAside'
 import { totals } from './transactions'
@@ -343,6 +344,96 @@ describe('вигадані збори', () => {
     expect(result.months.map((row) => row.goalPurchases)).toEqual([0, 0, 0, 0, 0, 0, 800_000, 0, 0, 0, 0, 0])
     expect(result.months.slice(0, 8).map((row) => row.goalsSaved)).toEqual([320_000, 400_000, 480_000, 560_000, 640_000, 720_000, 0, 0])
     for (const row of result.months) expect(row.free).toBe(row.endBalance - row.reserve - row.setAside - row.goalsSaved)
+  })
+})
+
+describe('вигадані сценарії', () => {
+  const { scenarios, goals, goalEntries, planItems, occurrences, transactions, categories, members, household, rates, balanceChecks, budgets } =
+    data.tables
+  const home = household[0]!
+  const input = {
+    household: home,
+    monthStarts: home.monthStarts,
+    reserveFund: home.reserveFund,
+    transactions,
+    checks: balanceChecks,
+    categories,
+    budgets,
+    index: buildPlanIndex(planItems, occurrences, transactions),
+    ctx: { monthStarts: home.monthStarts, rates, baseCurrency: home.baseCurrency } satisfies PlanContext,
+    goals: goalStates(buildGoalIndex(goals, goalEntries, transactions), home.monthStarts, today),
+    today,
+  }
+
+  it('є два сценарії різних авторів з усіма видами змін, жоден не перенесено', () => {
+    expect(scenarios.map((s) => [s.name, s.horizonMonths, s.items.map((item) => item.type)])).toEqual([
+      ['Нове авто в кредит', 12, ['add', 'add', 'stop']],
+      ['Менше підписок', 6, ['stop', 'amount']],
+    ])
+    expect(new Set(scenarios.map((s) => s.createdBy)).size).toBe(2)
+    expect(scenarios.every((s) => s.appliedDate === null && !s.deleted)).toBe(true)
+    const ids = scenarios.flatMap((s) => [s.id, ...s.items.map((item) => item.id)])
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('пункти посилаються лише на наявні типи, персонажів і чинні платежі', () => {
+    const categoryIds = new Set(categories.map((c) => c.id))
+    const memberIds = new Set(members.map((m) => m.id))
+    const itemIds = new Set(planItems.filter((p) => !p.deleted && p.active).map((p) => p.id))
+    for (const scenario of scenarios) {
+      expect(memberIds.has(scenario.createdBy!)).toBe(true)
+      for (const item of scenario.items) {
+        if (item.type === 'add') {
+          expect(categoryIds.has(item.categoryId)).toBe(true)
+          expect(item.memberId === null || memberIds.has(item.memberId)).toBe(true)
+          expect(item.schedule.anchorDate > today).toBe(true)
+        } else {
+          expect(itemIds.has(item.planItemId)).toBe(true)
+          expect(item.fromMonth > '2026-12').toBe(true)
+        }
+      }
+    }
+  })
+
+  it('кожен пункт щось змінює, а справжній прогноз лишається тим самим', () => {
+    const baseline = forecast(input)
+    for (const scenario of scenarios) {
+      const result = runScenario(input, scenario)
+      expect(result.plan.skipped).toEqual([])
+      expect(result.plan.created.length + result.plan.updated.length).toBe(scenario.items.length)
+      expect(result.months).toHaveLength(scenario.horizonMonths)
+      expect(result.base.months).toEqual(baseline.months.slice(0, scenario.horizonMonths))
+      expect(result.total.endBalance.diff).not.toBe(0)
+    }
+    expect(forecast(input)).toEqual(baseline)
+  })
+
+  it('нове авто: перший внесок у лютому, далі різниця між новим і старим кредитом', () => {
+    const car = runScenario(input, scenarios[0]!)
+    // Старий кредит 85 000 зупиняється з лютого, новий 62 000 починається в лютому: щомісяця лишається 23 000.
+    // У листопаді старого кредиту вже не було б і без сценарію (остання дата — 8 жовтня), тож різниця — увесь новий платіж.
+    expect(car.months.map((row) => row.net.diff)).toEqual([0, 0, -450_000 + 23_000, ...Array<number>(8).fill(23_000), -62_000])
+    expect(car.total.net.diff).toBe(-450_000 + 23_000 * 9 - 62_000)
+    expect(car.total.endBalance.diff).toBe(car.total.net.diff)
+    expect(car.months[11]!.endBalance.scenario).toBe(car.months[11]!.endBalance.base + car.total.net.diff)
+  })
+
+  it('менше підписок: з січня щомісяця лишається вартість підписки й різниця тарифів', () => {
+    const subs = runScenario(input, scenarios[1]!)
+    const diffs = subs.months.map((row) => row.net.diff)
+    expect(diffs[0]).toBe(0)
+    expect(new Set(diffs.slice(1)).size).toBe(1)
+    expect(diffs[1]).toBeGreaterThan(0)
+    expect(subs.total.endBalance.diff).toBe(diffs[1]! * 5)
+  })
+
+  it('порівняння: базова лінія й обидва сценарії на одних місяцях', () => {
+    const view = compareScenarios(input, scenarios, 12)
+    expect(view.months).toHaveLength(12)
+    expect(view.scenarios.map((line) => line.name)).toEqual(['Нове авто в кредит', 'Менше підписок'])
+    expect(view.base.balances).toEqual(forecast(input).months.map((row) => row.endBalance))
+    expect(view.scenarios[0]!.toBase.diff).toBeLessThan(0)
+    expect(view.scenarios[1]!.toBase.diff).toBeGreaterThan(0)
   })
 })
 

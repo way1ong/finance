@@ -5,6 +5,8 @@ import {
   KINDS,
   MEMBER_KINDS,
   RHYTHMS,
+  SCENARIO_HORIZONS,
+  SCENARIO_ITEMS_MAX,
   SCHEDULE_UNITS,
   TABLE_NAMES,
   WEEKEND_SHIFTS,
@@ -20,6 +22,7 @@ import {
   type Occurrence,
   type PlanItem,
   type Rate,
+  type Scenario,
   type TableName,
   type Tables,
   type Transaction,
@@ -41,9 +44,10 @@ export const EXPORT_FORMAT = 'finance.way1ong.eu'
  * 1 (етап 1) — `members`, `categories`, `transactions`, `rates`, `household`;
  * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`;
  * 3 (етап 3) — таблиці `planItems`, `occurrences`, `budgets`;
- * 4 (етап 3.1) — таблиці `goals`, `goalEntries` і поле `transactions.goalId`.
+ * 4 (етап 3.1) — таблиці `goals`, `goalEntries` і поле `transactions.goalId`;
+ * 5 (етап 5) — таблиця `scenarios`.
  */
-export const FORMAT_VERSION = 4
+export const FORMAT_VERSION = 5
 
 /** Обмеження довжини тексту: ті самі діють у формах. */
 export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
@@ -117,6 +121,13 @@ const monthKey = z.string().refine(isMonthKey, 'must be a month YYYY-MM')
 /** Сума, що діє з місяця: так зберігаються суми планових платежів і ліміти. */
 const amountRules = z.array(z.object({ fromMonth: monthKey, amount: z.int().nonnegative() })).max(600)
 
+const schedule = z.object({
+  unit: z.enum(SCHEDULE_UNITS),
+  every: z.int().min(EVERY_MIN).max(EVERY_MAX),
+  anchorDate: isoDate,
+  weekendShift: z.enum(WEEKEND_SHIFTS),
+})
+
 const planItem: z.ZodType<PlanItem> = z.object({
   ...sync,
   name: text(LIMITS.name).min(1),
@@ -126,12 +137,7 @@ const planItem: z.ZodType<PlanItem> = z.object({
   memberId: id.nullable(),
   currency,
   amounts: amountRules.min(1),
-  schedule: z.object({
-    unit: z.enum(SCHEDULE_UNITS),
-    every: z.int().min(EVERY_MIN).max(EVERY_MAX),
-    anchorDate: isoDate,
-    weekendShift: z.enum(WEEKEND_SHIFTS),
-  }),
+  schedule,
   startDate: isoDate.nullable(),
   endDate: isoDate.nullable(),
   setAside: z.boolean(),
@@ -180,6 +186,33 @@ const goalEntry: z.ZodType<GoalEntry> = z.object({
   note: text(LIMITS.note),
 })
 
+const scenarioItem = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('add'),
+    id,
+    name: text(LIMITS.name).min(1),
+    kind,
+    categoryId: id,
+    memberId: id.nullable(),
+    amount: z.int().positive(),
+    schedule,
+    endDate: isoDate.nullable(),
+  }),
+  z.object({ type: z.literal('stop'), id, planItemId: id, fromMonth: monthKey }),
+  z.object({ type: z.literal('amount'), id, planItemId: id, fromMonth: monthKey, amount: z.int().positive() }),
+])
+
+const scenario: z.ZodType<Scenario> = z.object({
+  ...sync,
+  name: text(LIMITS.name).min(1),
+  horizonMonths: z.literal([...SCENARIO_HORIZONS]),
+  items: z
+    .array(scenarioItem)
+    .max(SCENARIO_ITEMS_MAX)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length, 'item ids must be unique'),
+  appliedDate: isoDate.nullable(),
+})
+
 const balanceCheck: z.ZodType<BalanceCheck> = z.object({
   ...sync,
   date: isoDate,
@@ -210,6 +243,7 @@ const tables: z.ZodType<Tables> = z.object({
   budgets: uniqueIds(budget),
   goals: uniqueIds(goal),
   goalEntries: uniqueIds(goalEntry),
+  scenarios: uniqueIds(scenario),
   rates: uniqueIds(rate),
   balanceChecks: uniqueIds(balanceCheck),
   household: z.array(household).max(1),
@@ -225,6 +259,7 @@ export const RECORD_SCHEMAS = {
   budgets: budget,
   goals: goal,
   goalEntries: goalEntry,
+  scenarios: scenario,
   rates: rate,
   balanceChecks: balanceCheck,
   household,
@@ -347,6 +382,11 @@ export function upgradeTablesToV4(tables: Record<string, unknown>): Record<strin
   return { ...tables, transactions, goals: tables.goals ?? [], goalEntries: tables.goalEntries ?? [] }
 }
 
+/** Таблиці формату 4 у форматі 5: сценаріїв «Що якби» ще не було. Наявні записи не змінюються. */
+export function upgradeTablesToV5(tables: Record<string, unknown>): Record<string, unknown> {
+  return { ...tables, scenarios: tables.scenarios ?? [] }
+}
+
 /**
  * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
  * `if (version < N) { … }`.
@@ -357,6 +397,7 @@ function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   if (version < 2 && isObject(tables)) tables = upgradeTablesToV2(tables)
   if (version < 3 && isObject(tables)) tables = upgradeTablesToV3(tables)
   if (version < 4 && isObject(tables)) tables = upgradeTablesToV4(tables)
+  if (version < 5 && isObject(tables)) tables = upgradeTablesToV5(tables)
   return { ...raw, tables }
 }
 

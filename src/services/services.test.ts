@@ -4,14 +4,18 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { DB_VERSION, FinanceDb, db, getLocal, setLocal, type LocalSetting, type Snapshot } from '../db/db'
 import { balanceOn, unrecorded } from '../lib/balance'
 import { SEED_REV, presetKeys } from '../lib/categories'
-import { isoOf } from '../lib/date'
+import { addDays, isoOf } from '../lib/date'
 import { FORMAT_VERSION, buildLegacyExport, parseExport } from '../lib/exchange'
 import { generateFakeData } from '../lib/fakeData'
+import { forecast, type ForecastInput } from '../lib/forecast'
+import { buildGoalIndex, goalStates } from '../lib/goals'
 import { sortMembers } from '../lib/members'
 import { acceptAll, type MergeChoice, type MergePlan } from '../lib/merge'
-import { HOUSEHOLD_ID, TABLE_NAMES, budgetId, occurrenceId, type Tables } from '../lib/model'
-import { FIRST_MONTH, setMonthStart } from '../lib/month'
-import { reserveFor, setReserveFund } from '../lib/reserve'
+import { HOUSEHOLD_ID, SCENARIO_ITEMS_MAX, TABLE_NAMES, alive, budgetId, occurrenceId, type Tables } from '../lib/model'
+import { FIRST_MONTH, addMonths, budgetMonthOf, budgetMonthStart, normalizeMonthStarts, setMonthStart } from '../lib/month'
+import { buildPlanIndex } from '../lib/plan'
+import { normalizeReserveFund, reserveFor, setReserveFund } from '../lib/reserve'
+import { runScenario } from '../lib/scenario'
 import {
   MAX_IMPORT_BYTES,
   MergeBlockedError,
@@ -31,16 +35,19 @@ import { chooseMe, createMe, startFresh, type FreshStart } from './onboarding'
 import {
   CheckBeforeOpeningError,
   NoRateError,
+  ScenarioAppliedError,
   addRate,
   deleteBalanceCheck,
   deleteGoal,
   deleteGoalEntry,
   deletePlanItem,
   deleteRate,
+  deleteScenario,
   deleteTransaction,
   moveCategory,
   removeCategory,
   removeMember,
+  removeScenarioItem,
   restoreCategory,
   restoreMember,
   saveBalanceCheck,
@@ -51,14 +58,20 @@ import {
   saveMember,
   saveOccurrence,
   savePlanItem,
+  saveScenario,
+  saveScenarioItem,
   saveTransaction,
   setGoalClosed,
   setPlanItemActive,
+  transferScenario,
   updateHousehold,
   type GoalInput,
   type PlanItemInput,
+  type ScenarioItemInput,
   type TransactionInput,
 } from './store'
+
+type PlanItemRow = Tables['planItems'][number]
 
 const fresh: FreshStart = {
   me: { name: ' Адам ', kind: 'adult', emoji: '🧔', color: '#0f766e' },
@@ -74,9 +87,15 @@ const fresh: FreshStart = {
   reserveFund: 0,
 }
 
-/** Таблиці такими, якими вони були у форматі 3 і в базі версії 4: без зборів, записи ще не знають про збір. */
+/** Таблиці такими, якими вони були у форматі 4 і в базі версії 5: без сценаріїв «Що якби». */
+function toV4(tables: Tables): Omit<Tables, 'scenarios'> {
+  const { scenarios: _scenarios, ...rest } = tables
+  return rest
+}
+
+/** Таблиці такими, якими вони були у форматі 3 і в базі версії 4: ще й без зборів, записи ще не знають про збір. */
 function toV3(tables: Tables): Record<string, unknown[]> {
-  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = tables
+  const { goals: _goals, goalEntries: _entries, transactions, ...rest } = toV4(tables)
   return { ...rest, transactions: transactions.map(({ goalId: _goal, ...t }) => t) }
 }
 
@@ -1373,6 +1392,91 @@ describe('оновлення бази з версії 4', () => {
   })
 })
 
+describe('оновлення бази з версії 5', () => {
+  const name = 'finance-upgrade-v5-test'
+  const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+  const v4 = toV4(fake.tables) as Record<string, unknown[]>
+
+  /** База такою, якою її створював випуск 0.7.0. */
+  async function seedV5(options: { snapshot?: boolean } = {}) {
+    await Dexie.delete(name)
+    const old = new Dexie(name)
+    old.version(1).stores({ local: 'key', wallpapers: 'id' })
+    old.version(2).stores({
+      members: 'id',
+      categories: 'id',
+      transactions: 'id, date, createdAt',
+      rates: 'id',
+      household: 'id',
+      snapshots: 'key',
+    })
+    old.version(3).stores({ balanceChecks: 'id, date' })
+    old.version(4).stores({ planItems: 'id', occurrences: 'id', budgets: 'id', transactions: 'id, date, createdAt, planItemId' })
+    old.version(5).stores({ goals: 'id', goalEntries: 'id', transactions: 'id, date, createdAt, planItemId, goalId' })
+    await old.open()
+    for (const [table, rows] of Object.entries(v4)) await old.table(table).bulkPut(rows)
+    await old.table('local').bulkPut([
+      { key: 'deviceId', value: 'device-old' },
+      { key: 'memberId', value: fake.meId },
+      { key: 'language', value: 'uk' },
+    ])
+    if (options.snapshot) {
+      await old.table('snapshots').put({ key: 'lastImport', takenAt: '2026-12-01T10:00:00.000Z', tables: v4, memberId: null, importHistory: {} })
+    }
+    old.close()
+  }
+
+  it('пропонує копію у форматі 4 з усіма даними; сама перевірка базу не змінює', async () => {
+    await seedV5()
+    const pending = await checkMigration('0.8.0', name, new Date(2026, 11, 5, 15, 42))
+    expect(pending?.from).toBe(5)
+    const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; tables: Record<string, unknown[]> }
+    expect(raw.formatVersion).toBe(4)
+    expect(Object.keys(raw.tables).sort()).toEqual(Object.keys(v4).sort())
+    expect(raw.tables).not.toHaveProperty('scenarios')
+    expect(raw.tables.goals).toHaveLength(fake.tables.goals.length)
+    expect(raw.tables.planItems).toHaveLength(fake.tables.planItems.length)
+
+    // Копію відкриє і ця версія застосунку: сценаріїв у ній немає, решта та сама.
+    const parsed = parseExport(pending!.copy.text)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      // База повертає рядки за ідентифікатором, тому порівнюється вміст, а не порядок.
+      const sort = (rows: readonly { id: string }[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
+      for (const table of TABLE_NAMES) {
+        expect(sort(parsed.file.tables[table]), table).toEqual(table === 'scenarios' ? [] : sort(fake.tables[table]))
+      }
+    }
+
+    const peek = new Dexie(name)
+    await peek.open()
+    expect(peek.verno).toBe(5)
+    peek.close()
+    await Dexie.delete(name)
+  })
+
+  it('оновлення додає порожню таблицю сценаріїв, наявні записи не змінюються', async () => {
+    await seedV5({ snapshot: true })
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    expect(await upgraded.scenarios.count()).toBe(0)
+    const sort = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
+    for (const table of Object.keys(v4)) {
+      expect(sort(await upgraded.table<{ id: string }>(table).toArray()), table).toEqual(sort(v4[table] as { id: string }[]))
+    }
+
+    // Знімок для «скасувати імпорт» теж має таблицю сценаріїв: він повертається в базу цієї версії.
+    const snapshot = (await upgraded.snapshots.get('lastImport'))!
+    expect(snapshot.tables.scenarios).toEqual([])
+    expect(snapshot.tables.planItems).toEqual(fake.tables.planItems)
+    upgraded.close()
+
+    expect(await checkMigration('0.8.0', name)).toBeNull()
+    await Dexie.delete(name)
+  })
+})
+
 describe('збори', () => {
   beforeEach(() => startFresh(fresh))
 
@@ -1477,7 +1581,7 @@ describe('збори', () => {
     const check = checkImport((await prepareExport('0.6.0')).text)
     expect(check.ok).toBe(true)
     if (!check.ok) return
-    expect(check.file.formatVersion).toBe(4)
+    expect(check.file.formatVersion).toBe(FORMAT_VERSION)
     expect(check.file.tables.goals).toEqual(before.goals)
     await wipe()
     await restoreFromFile(check.file)
@@ -1713,5 +1817,365 @@ describe('план: платежі, винятки, ліміти', () => {
     expect(after.occurrences).toHaveLength(1)
     expect(after.budgets).toHaveLength(1)
     expect(after.transactions[0]!).toMatchObject({ planItemId: itemId, dueDate: '2099-01-01' })
+  })
+})
+
+describe('сценарії «Що якби»', () => {
+  beforeEach(() => startFresh(fresh))
+
+  // Дати рахуються від сьогодні: тест не залежить від того, коли його запускають.
+  const today = isoOf(new Date())
+  const rules = normalizeMonthStarts([{ fromMonth: FIRST_MONTH, day: fresh.monthStartDay }])
+  const month = budgetMonthOf(today, rules)
+  /** Третій день бюджетного місяця, зсунутого на `shift` від поточного. */
+  const dayIn = (shift: number) => addDays(budgetMonthStart(addMonths(month, shift), rules), 2)
+
+  const planned = (over: Partial<PlanItemInput> = {}): PlanItemInput => ({
+    name: 'Оренда',
+    kind: 'expense',
+    categoryId: 'preset.expense.housing.rent',
+    memberId: null,
+    currency: 'HUF',
+    amount: 290_000,
+    amountFrom: null,
+    schedule: { unit: 'month', every: 1, anchorDate: dayIn(1), weekendShift: 'none' },
+    endDate: null,
+    setAside: false,
+    remindDays: 3,
+    ...over,
+  })
+
+  const added = (over: Partial<Extract<ScenarioItemInput, { type: 'add' }>> = {}): ScenarioItemInput => ({
+    type: 'add',
+    name: '  Кредит за авто  ',
+    kind: 'expense',
+    categoryId: 'preset.expense.loans',
+    memberId: null,
+    amount: 62_000,
+    schedule: { unit: 'month', every: 1, anchorDate: dayIn(1), weekendShift: 'none' },
+    endDate: null,
+    ...over,
+  })
+
+  /** Те саме, з чого рахує прогноз екран: усе читається з бази. */
+  async function forecastInput(): Promise<ForecastInput> {
+    const tables = await readTables()
+    const household = tables.household[0]!
+    const monthStarts = normalizeMonthStarts(household.monthStarts)
+    const goalIndex = buildGoalIndex(tables.goals, tables.goalEntries, tables.transactions.filter((t) => t.goalId !== null))
+    return {
+      household,
+      monthStarts,
+      reserveFund: normalizeReserveFund(household.reserveFund),
+      transactions: alive(tables.transactions),
+      checks: alive(tables.balanceChecks),
+      categories: alive(tables.categories),
+      budgets: alive(tables.budgets),
+      index: buildPlanIndex(tables.planItems, tables.occurrences, tables.transactions.filter((t) => t.planItemId !== null)),
+      ctx: { monthStarts, rates: alive(tables.rates), baseCurrency: household.baseCurrency },
+      goals: goalStates(goalIndex, monthStarts, today),
+      today,
+    }
+  }
+
+  /** План із доходом і двома витратами та сценарій з усіма трьома видами змін. */
+  async function seed() {
+    const salary = await savePlanItem(
+      planned({ name: 'Зарплата', kind: 'income', categoryId: 'preset.income.salary', amount: 650_000 }),
+    )
+    const rent = await savePlanItem(planned())
+    const gym = await savePlanItem(planned({ name: 'Спортзал', categoryId: 'preset.expense.subscriptions', amount: 18_000 }))
+    await saveTransaction(expense({ date: today, amount: 9_500 }))
+    const id = await saveScenario({ name: '  Нове авто  ', horizonMonths: 12 })
+    const loan = await saveScenarioItem(id, added({ endDate: null }))
+    const deposit = await saveScenarioItem(
+      id,
+      added({ name: 'Перший внесок', amount: 450_000, schedule: { unit: 'once', every: 5, anchorDate: dayIn(2), weekendShift: 'none' }, endDate: dayIn(9) }),
+    )
+    const stop = await saveScenarioItem(id, { type: 'stop', planItemId: gym, fromMonth: addMonths(month, 2) })
+    const cheaper = await saveScenarioItem(id, { type: 'amount', planItemId: rent, fromMonth: addMonths(month, 3), amount: 250_000 })
+    return { id, salary, rent, gym, items: { loan, deposit, stop, cheaper } }
+  }
+
+  it('новий сценарій: назва без пробілів, без пунктів, не перенесений', async () => {
+    const id = await saveScenario({ name: '  Нове авто  ', horizonMonths: 6 })
+    const me = (await getLocal<string>('memberId'))!
+    expect(await db.scenarios.get(id)).toMatchObject({
+      name: 'Нове авто',
+      horizonMonths: 6,
+      items: [],
+      appliedDate: null,
+      deleted: false,
+      createdBy: me,
+      baseRev: null,
+    })
+    await expect(saveScenario({ name: '   ', horizonMonths: 6 })).rejects.toThrow()
+    await expect(saveScenario({ name: 'X', horizonMonths: 4 as 3 })).rejects.toThrow()
+    await expect(saveScenario({ name: 'X', horizonMonths: 6 }, 'nope')).rejects.toThrow()
+  })
+
+  it('назва й горизонт змінюються, пункти при цьому лишаються', async () => {
+    const id = await saveScenario({ name: 'Авто', horizonMonths: 12 })
+    const itemId = await saveScenarioItem(id, added())
+    const before = (await db.scenarios.get(id))!
+    await saveScenario({ name: 'Авто в кредит', horizonMonths: 3 }, id)
+    const after = (await db.scenarios.get(id))!
+    expect(after).toMatchObject({ name: 'Авто в кредит', horizonMonths: 3 })
+    expect(after.items.map((item) => item.id)).toEqual([itemId])
+    expect(after.rev).not.toBe(before.rev)
+  })
+
+  it('пункти: додаються по черзі, змінюються на місці, прибираються', async () => {
+    const { id, rent, gym, items } = await seed()
+    const scenario = (await db.scenarios.get(id))!
+    expect(scenario.items.map((item) => [item.id, item.type])).toEqual([
+      [items.loan, 'add'],
+      [items.deposit, 'add'],
+      [items.stop, 'stop'],
+      [items.cheaper, 'amount'],
+    ])
+    expect(new Set(Object.values(items)).size).toBe(4)
+    // Назва без пробілів; разовий платіж не має ні повторення, ні останньої дати.
+    expect(scenario.items[0]).toMatchObject({ name: 'Кредит за авто', amount: 62_000 })
+    expect(scenario.items[1]).toMatchObject({ schedule: { unit: 'once', every: 1 }, endDate: null })
+    expect(scenario.items[2]).toEqual({ type: 'stop', id: items.stop, planItemId: gym, fromMonth: addMonths(month, 2) })
+
+    await saveScenarioItem(id, { type: 'amount', planItemId: rent, fromMonth: addMonths(month, 1), amount: 270_000 }, items.cheaper)
+    await removeScenarioItem(id, items.deposit)
+    const after = (await db.scenarios.get(id))!
+    expect(after.items.map((item) => item.id)).toEqual([items.loan, items.stop, items.cheaper])
+    expect(after.items[2]).toMatchObject({ fromMonth: addMonths(month, 1), amount: 270_000 })
+
+    await expect(saveScenarioItem(id, added(), 'nope')).rejects.toThrow()
+    await expect(saveScenarioItem('nope', added())).rejects.toThrow()
+    await expect(saveScenarioItem(id, added({ amount: 0 }))).rejects.toThrow()
+    await expect(saveScenarioItem(id, added({ name: '  ' }))).rejects.toThrow()
+    expect((await db.scenarios.get(id))!.items).toHaveLength(3)
+  })
+
+  it('у сценарії не більше пунктів, ніж дозволяє файл обміну', async () => {
+    const id = await saveScenario({ name: 'Багато', horizonMonths: 3 })
+    for (let i = 0; i < SCENARIO_ITEMS_MAX; i++) await saveScenarioItem(id, added({ name: `Платіж ${i + 1}` }))
+    await expect(saveScenarioItem(id, added())).rejects.toThrow()
+    expect((await db.scenarios.get(id))!.items).toHaveLength(SCENARIO_ITEMS_MAX)
+    // Наявний пункт змінити можна й тоді.
+    const first = (await db.scenarios.get(id))!.items[0]!.id
+    await saveScenarioItem(id, added({ name: 'Інша назва' }), first)
+    expect((await db.scenarios.get(id))!.items[0]).toMatchObject({ name: 'Інша назва' })
+  })
+
+  it('сценарій не змінює справжніх записів і плану, доки його не перенесли', async () => {
+    await saveBudget('preset.expense.food', 200_000, month)
+    const goalId = await saveGoal({
+      name: 'Подорож',
+      emoji: '✈️',
+      targetAmount: 600_000,
+      targetDate: dayIn(7),
+      categoryId: 'preset.expense.leisure',
+      memberId: null,
+    })
+    await saveGoalEntry({ goalId, date: today, amount: 40_000, note: '' })
+    const watched = ['transactions', 'planItems', 'occurrences', 'budgets', 'goals', 'goalEntries', 'household', 'members', 'categories', 'rates', 'balanceChecks'] as const
+    const snapshot = async () => {
+      const tables = await readTables()
+      return JSON.stringify(watched.map((name) => tables[name]))
+    }
+    const empty = await snapshot()
+    const { id, items } = await seed()
+    const before = await snapshot()
+    // Сам посів додав платежі й запис; далі порівнюється те, що було після нього.
+    expect(before).not.toBe(empty)
+
+    const input = await forecastInput()
+    const baseline = forecast({ ...input, months: 12 })
+    const result = runScenario(input, (await db.scenarios.get(id))!)
+    expect(result.base).toEqual(baseline)
+    expect(result.scenario.months).not.toEqual(baseline.months)
+    expect(result.plan.created).toHaveLength(2)
+    expect(result.plan.updated).toHaveLength(2)
+
+    await saveScenario({ name: 'Нове авто (2)', horizonMonths: 6 }, id)
+    await saveScenarioItem(id, added({ amount: 70_000 }), items.loan)
+    await removeScenarioItem(id, items.stop)
+    runScenario(await forecastInput(), (await db.scenarios.get(id))!)
+    await deleteScenario(id)
+
+    expect(await snapshot()).toBe(before)
+    expect(forecast({ ...(await forecastInput()), months: 12 })).toEqual(baseline)
+  })
+
+  it('після перенесення в план прогноз дорівнює прогнозу сценарію', async () => {
+    const { id, gym, rent, items } = await seed()
+    const goalId = await saveGoal({
+      name: 'Подорож',
+      emoji: '✈️',
+      targetAmount: 600_000,
+      targetDate: dayIn(7),
+      categoryId: 'preset.expense.leisure',
+      memberId: null,
+    })
+    await saveGoalEntry({ goalId, date: today, amount: 40_000, note: '' })
+    for (const horizonMonths of [3, 6, 12] as const) {
+      const expected = runScenario(await forecastInput(), { horizonMonths, items: (await db.scenarios.get(id))!.items })
+      expect(expected.scenario.months, `${horizonMonths}`).toHaveLength(horizonMonths)
+    }
+    const expected = runScenario(await forecastInput(), (await db.scenarios.get(id))!)
+    const transactions = (await readTables()).transactions
+
+    expect(await transferScenario(id)).toEqual({ created: 2, updated: 2 })
+
+    const after = await forecastInput()
+    expect(forecast({ ...after, months: 12 })).toEqual(expected.scenario)
+    for (const months of [3, 6]) {
+      expect(forecast({ ...after, months }).months).toEqual(expected.scenario.months.slice(0, months))
+    }
+    // Справжні записи перенесення не чіпає: змінюється лише план.
+    expect((await readTables()).transactions).toEqual(transactions)
+
+    // Нові платежі мають ідентифікатори своїх пунктів і позначку «хто вніс».
+    const me = (await getLocal<string>('memberId'))!
+    expect(await db.planItems.get(items.loan)).toMatchObject({
+      name: 'Кредит за авто',
+      kind: 'expense',
+      rhythm: 'fixed',
+      currency: 'HUF',
+      amounts: [{ fromMonth: FIRST_MONTH, amount: 62_000 }],
+      active: true,
+      deleted: false,
+      createdBy: me,
+    })
+    expect(await db.planItems.get(items.deposit)).toMatchObject({ rhythm: 'oneoff', schedule: { unit: 'once' }, endDate: null })
+    expect((await db.planItems.get(gym))!.endDate).not.toBeNull()
+    expect((await db.planItems.get(rent))!.amounts).toEqual([
+      { fromMonth: FIRST_MONTH, amount: 290_000 },
+      { fromMonth: addMonths(month, 3), amount: 250_000 },
+    ])
+
+    // Після перенесення сценарій нічого не додає до плану: різниці з прогнозом немає.
+    const applied = (await db.scenarios.get(id))!
+    expect(applied.appliedDate).toBe(today)
+    const again = runScenario(after, applied)
+    expect(again.scenario).toEqual(again.base)
+    expect(again.total.endBalance.diff).toBe(0)
+  })
+
+  it('перенесений сценарій більше не змінюється й не переноситься вдруге; прибрати його можна, платежі лишаються', async () => {
+    const { id, items } = await seed()
+    await transferScenario(id)
+    const plan = (await readTables()).planItems
+    await expect(transferScenario(id)).rejects.toBeInstanceOf(ScenarioAppliedError)
+    await expect(saveScenarioItem(id, added())).rejects.toBeInstanceOf(ScenarioAppliedError)
+    await expect(saveScenarioItem(id, added(), items.loan)).rejects.toBeInstanceOf(ScenarioAppliedError)
+    await expect(removeScenarioItem(id, items.loan)).rejects.toBeInstanceOf(ScenarioAppliedError)
+    expect((await readTables()).planItems).toEqual(plan)
+
+    // Назву перенесеного сценарію змінити можна: на план це не впливає.
+    await saveScenario({ name: 'Авто (перенесено)', horizonMonths: 12 }, id)
+    await deleteScenario(id)
+    expect((await db.scenarios.get(id))!.deleted).toBe(true)
+    expect((await readTables()).planItems).toEqual(plan)
+    await expect(transferScenario(id)).rejects.toThrow()
+  })
+
+  it('пункти, яким нічого змінювати, пропускаються: прибраний платіж, уже зупинений, та сама сума', async () => {
+    const rent = await savePlanItem(planned())
+    const gone = await savePlanItem(planned({ name: 'Старий платіж' }))
+    await deletePlanItem(gone)
+    const id = await saveScenario({ name: 'Нічого', horizonMonths: 3 })
+    await saveScenarioItem(id, { type: 'stop', planItemId: gone, fromMonth: month })
+    await saveScenarioItem(id, { type: 'amount', planItemId: rent, fromMonth: month, amount: 290_000 })
+    const result = runScenario(await forecastInput(), (await db.scenarios.get(id))!)
+    expect(result.plan.skipped.map((skip) => skip.reason)).toEqual(['missing', 'idle'])
+    expect(result.scenario).toEqual(result.base)
+    const before = (await readTables()).planItems
+    expect(await transferScenario(id)).toEqual({ created: 0, updated: 0 })
+    expect((await readTables()).planItems).toEqual(before)
+    expect((await db.scenarios.get(id))!.appliedDate).toBe(today)
+  })
+
+  it('два телефони перенесли той самий сценарій: після обміну платіж один, а не два', async () => {
+    const { id, items } = await seed()
+    await setLocal('deviceId', 'device-a')
+    const draft = (await prepareExport('0.8.0')).text
+    await transferScenario(id)
+    const mine = await readTables()
+    const exported = (await prepareExport('0.8.0')).text
+
+    // Другий телефон: та сама база до перенесення, і там сценарій теж перенесли.
+    await wipe()
+    await setLocal('deviceId', 'device-b')
+    const start = checkImport(draft)
+    expect(start.ok).toBe(true)
+    if (!start.ok) return
+    await restoreFromFile(start.file)
+    await chooseMe((await db.members.toArray()).find((m) => m.name === 'Єва')!.id)
+    await transferScenario(id)
+    const check = checkImport(exported)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    const preview = await previewImport(check.file)
+    expect(preview.mode).toBe('merge')
+    // Обидва телефони зробили однакову правку: вирішувати нічого, береться версія з файлу.
+    expect(preview.plan!.items).toEqual([])
+    await mergeFromFile(check.file, {})
+
+    const merged = await readTables()
+    expect(merged.planItems.filter((row) => row.id === items.loan)).toHaveLength(1)
+    expect(merged.planItems.filter((row) => row.name === 'Кредит за авто' && !row.deleted)).toHaveLength(1)
+    const strip = (rows: readonly PlanItemRow[]) =>
+      [...rows].sort((a, b) => a.id.localeCompare(b.id)).map(({ baseRev: _base, ...rest }) => rest)
+    expect(strip(merged.planItems)).toEqual(strip(mine.planItems))
+  })
+
+  it('тип і персонаж нового платежу зі сценарію не видаляються, а йдуть в архів', async () => {
+    const cat = (await db.members.toArray()).find((m) => m.name === 'Мурчик')!
+    const id = await saveScenario({ name: 'Ще один кіт', horizonMonths: 12 })
+    const itemId = await saveScenarioItem(id, added({ name: 'Корм', categoryId: 'preset.expense.pets.petfood', memberId: cat.id }))
+    expect(await removeMember(cat.id)).toBe('archive')
+    const plan = await removeCategory('preset.expense.pets')
+    expect(plan.archive.sort()).toEqual(['preset.expense.pets', 'preset.expense.pets.petfood'])
+    expect(plan.remove).toContain('preset.expense.pets.vet')
+
+    // Без пункту вони нічим не зайняті: їх можна прибрати зовсім.
+    await restoreMember(cat.id)
+    await restoreCategory('preset.expense.pets.petfood')
+    await removeScenarioItem(id, itemId)
+    expect(await removeMember(cat.id)).toBe('remove')
+    expect((await removeCategory('preset.expense.pets')).archive).toEqual([])
+  })
+
+  it('автор сценарію не видаляється, а йде в архів', async () => {
+    const eve = (await db.members.toArray()).find((m) => m.name === 'Єва')!
+    const me = (await getLocal<string>('memberId'))!
+    await chooseMe(eve.id)
+    const id = await saveScenario({ name: 'Від Єви', horizonMonths: 3 })
+    await chooseMe(me)
+    expect(await removeMember(eve.id)).toBe('archive')
+    await restoreMember(eve.id)
+    await chooseMe(eve.id)
+    await deleteScenario(id)
+    await chooseMe(me)
+    // Видалений сценарій автора не тримає, але позначка «хто видалив» лишається в самому записі.
+    expect(await removeMember(eve.id)).toBe('remove')
+  })
+
+  it('сценарії йдуть у файл обміну й повертаються з нього', async () => {
+    const { id } = await seed()
+    const other = await saveScenario({ name: 'Порожній', horizonMonths: 3 })
+    await transferScenario(other)
+    const before = await readTables()
+    const check = checkImport((await prepareExport('0.8.0')).text)
+    expect(check.ok).toBe(true)
+    if (!check.ok) return
+    expect(check.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(check.file.tables.scenarios).toHaveLength(2)
+    await wipe()
+    await restoreFromFile(check.file)
+    const after = await readTables()
+    const strip = (rows: readonly Tables['scenarios'][number][]) =>
+      [...rows].sort((a, b) => a.id.localeCompare(b.id)).map(({ baseRev: _base, ...rest }) => rest)
+    expect(strip(after.scenarios)).toEqual(strip(before.scenarios))
+    expect(after.scenarios.find((row) => row.id === id)!.items).toHaveLength(4)
+    expect(after.scenarios.find((row) => row.id === other)!.appliedDate).toBe(today)
   })
 })

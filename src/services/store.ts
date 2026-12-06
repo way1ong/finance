@@ -12,6 +12,7 @@ import { RECORD_SCHEMAS } from '../lib/exchange'
 import { memberRemoval } from '../lib/members'
 import {
   HOUSEHOLD_ID,
+  SCENARIO_ITEMS_MAX,
   budgetId,
   occurrenceId,
   type BalanceCheck,
@@ -27,14 +28,18 @@ import {
   type PlanItem,
   type Rate,
   type Rhythm,
+  type Scenario,
+  type ScenarioHorizon,
+  type ScenarioItem,
   type Schedule,
   type TableName,
   type Transaction,
 } from '../lib/model'
 import { normalizeRate } from '../lib/money'
-import { FIRST_MONTH, budgetMonthOf, normalizeMonthStarts, type MonthKey } from '../lib/month'
+import { FIRST_MONTH, normalizeMonthStarts, type MonthKey } from '../lib/month'
 import { toBaseAmount } from '../lib/rates'
 import { createRecord, deleteRecord, undeleteRecord, updateRecord, type Stamp } from '../lib/record'
+import { scenarioHolds, scenarioPlan } from '../lib/scenario'
 import { canSetAside, rhythmOf, shiftWeekend } from '../lib/schedule'
 import { usedIds } from '../lib/transactions'
 
@@ -375,10 +380,130 @@ export async function deleteGoalEntry(id: string): Promise<void> {
   })
 }
 
-/** Поточний бюджетний місяць за годинником телефона й спільними налаштуваннями. */
-export async function currentBudgetMonth(): Promise<MonthKey> {
-  const household = await db.household.get(HOUSEHOLD_ID)
-  return budgetMonthOf(isoOf(new Date()), normalizeMonthStarts(household?.monthStarts))
+/* ---------- Сценарії «Що якби» ---------- */
+
+export interface ScenarioInput {
+  name: string
+  horizonMonths: ScenarioHorizon
+}
+
+/** Сценарій уже перенесено в план: його пункти більше не змінюються. */
+export class ScenarioAppliedError extends Error {
+  constructor(public id: string) {
+    super(`scenario ${id} is already applied`)
+    this.name = 'ScenarioAppliedError'
+  }
+}
+
+/** Створює сценарій без пунктів або змінює назву й горизонт наявного. */
+export async function saveScenario(input: ScenarioInput, id?: string): Promise<string> {
+  const stamp = await currentStamp()
+  return db.transaction('rw', db.scenarios, async () => {
+    const existing = id ? await db.scenarios.get(id) : undefined
+    if (id && !existing) throw new Error(`scenario ${id} not found`)
+    const data = { name: input.name.trim(), horizonMonths: input.horizonMonths }
+    const record = existing
+      ? updateRecord(existing, data, stamp)
+      : createRecord<Scenario>({ ...data, items: [], appliedDate: null }, stamp)
+    await db.scenarios.put(checked('scenarios', record))
+    return record.id
+  })
+}
+
+/** Прибирає сценарій. Якщо його вже перенесено, платежі в плані лишаються. */
+export async function deleteScenario(id: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.scenarios, async () => {
+    const existing = await db.scenarios.get(id)
+    if (existing) await db.scenarios.put(deleteRecord(existing, stamp))
+  })
+}
+
+type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
+/** Пункт сценарію без `id`: його дає сервіс. */
+export type ScenarioItemInput = WithoutId<ScenarioItem>
+
+/** Сценарій, який ще можна змінювати. */
+async function editableScenario(id: string): Promise<Scenario> {
+  const scenario = await db.scenarios.get(id)
+  if (!scenario || scenario.deleted) throw new Error(`scenario ${id} not found`)
+  if (scenario.appliedDate !== null) throw new ScenarioAppliedError(id)
+  return scenario
+}
+
+/** Додає пункт до сценарію або замінює наявний. Справжніх записів і плану це не змінює. */
+export async function saveScenarioItem(scenarioId: string, input: ScenarioItemInput, itemId?: string): Promise<string> {
+  const stamp = await currentStamp()
+  return db.transaction('rw', db.scenarios, async () => {
+    const scenario = await editableScenario(scenarioId)
+    if (itemId && !scenario.items.some((item) => item.id === itemId)) throw new Error(`scenario item ${itemId} not found`)
+    if (!itemId && scenario.items.length >= SCENARIO_ITEMS_MAX) throw new Error('too many scenario items')
+    const id = itemId ?? (stamp.uid ?? (() => crypto.randomUUID()))()
+    let item: ScenarioItem
+    if (input.type === 'add') {
+      const once = input.schedule.unit === 'once'
+      item = {
+        ...input,
+        id,
+        name: input.name.trim(),
+        schedule: { ...input.schedule, every: once ? 1 : input.schedule.every },
+        endDate: once ? null : input.endDate,
+      }
+    } else {
+      item = { ...input, id }
+    }
+    const items = itemId ? scenario.items.map((entry) => (entry.id === itemId ? item : entry)) : [...scenario.items, item]
+    await db.scenarios.put(checked('scenarios', updateRecord(scenario, { items }, stamp)))
+    return id
+  })
+}
+
+export async function removeScenarioItem(scenarioId: string, itemId: string): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.scenarios, async () => {
+    const scenario = await editableScenario(scenarioId)
+    const items = scenario.items.filter((item) => item.id !== itemId)
+    await db.scenarios.put(checked('scenarios', updateRecord(scenario, { items }, stamp)))
+  })
+}
+
+export interface TransferResult {
+  /** Скільки планових платежів створено. */
+  created: number
+  /** Скільки наявних платежів змінено. */
+  updated: number
+}
+
+/**
+ * «Перенести в план»: пункти сценарію стають справжніми плановими платежами й змінами сум.
+ * Що саме створити й змінити, каже `scenarioPlan` — та сама функція, з якої рахувався прогноз сценарію,
+ * тож прогноз після перенесення дорівнює прогнозу сценарію. Новий платіж має `id` свого пункту:
+ * повторне перенесення (на другому телефоні до обміну) не створює другого платежу.
+ */
+export async function transferScenario(id: string): Promise<TransferResult> {
+  const stamp = await currentStamp()
+  const today = isoOf(new Date(stamp.now))
+  return db.transaction('rw', db.scenarios, db.planItems, db.household, async () => {
+    const scenario = await editableScenario(id)
+    const household = await db.household.get(HOUSEHOLD_ID)
+    if (!household) throw new Error('household is not set up')
+    const all = await db.planItems.toArray()
+    const byId = new Map(all.map((item) => [item.id, item]))
+    const plan = scenarioPlan(scenario.items, new Map(all.filter((item) => !item.deleted).map((item) => [item.id, item])), {
+      today,
+      monthStarts: normalizeMonthStarts(household.monthStarts),
+      baseCurrency: household.baseCurrency,
+    })
+    const puts: PlanItem[] = []
+    for (const { id: planItemId, patch } of plan.updated) puts.push(updateRecord(byId.get(planItemId)!, patch, stamp))
+    for (const { id: planItemId, fields } of plan.created) {
+      const existing = byId.get(planItemId)
+      puts.push(existing ? updateRecord(undeleteRecord(existing, stamp), fields, stamp) : createRecord<PlanItem>(fields, stamp, planItemId))
+    }
+    await db.planItems.bulkPut(puts.map((record) => checked('planItems', record)))
+    await db.scenarios.put(checked('scenarios', updateRecord(scenario, { appliedDate: today }, stamp)))
+    return { created: plan.created.length, updated: plan.updated.length }
+  })
 }
 
 /* ---------- Звірка залишку ---------- */
@@ -454,11 +579,16 @@ export async function saveMember(input: MemberInput, id?: string): Promise<strin
   })
 }
 
-/** Чи є записи, планові платежі або збори, що посилаються на персонажа: як на власника або як на автора. */
+/**
+ * Чи є записи, планові платежі, збори або сценарії, що посилаються на персонажа:
+ * як на власника або як на автора.
+ */
 async function isMemberUsed(id: string): Promise<boolean> {
+  const scenarios = await db.scenarios.toArray()
   const all = [...(await db.transactions.toArray()), ...(await db.planItems.toArray()), ...(await db.goals.toArray())]
   return (
-    usedIds(all).members.has(id) || all.some((t) => !t.deleted && (t.createdBy === id || t.updatedBy === id))
+    usedIds([...all, ...scenarioHolds(scenarios)]).members.has(id) ||
+    [...all, ...scenarios].some((t) => !t.deleted && (t.createdBy === id || t.updatedBy === id))
   )
 }
 
@@ -468,7 +598,7 @@ async function isMemberUsed(id: string): Promise<boolean> {
  */
 export async function removeMember(id: string): Promise<'archive' | 'remove'> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.members, db.transactions, db.planItems, db.goals, db.categories, async () => {
+  return db.transaction('rw', [db.members, db.transactions, db.planItems, db.goals, db.scenarios, db.categories], async () => {
     const member = await db.members.get(id)
     if (!member) throw new Error(`member ${id} not found`)
     const action = memberRemoval(await isMemberUsed(id))
@@ -540,17 +670,18 @@ export async function saveCategory(input: CategoryInput, id?: string): Promise<s
 }
 
 /**
- * Прибирає тип: без записів, планових платежів і зборів — позначка `deleted`, з ними — архів
- * (разом із підтипами за тим самим правилом).
+ * Прибирає тип: без записів, планових платежів, зборів і пунктів сценаріїв — позначка `deleted`,
+ * з ними — архів (разом із підтипами за тим самим правилом).
  */
 export async function removeCategory(id: string): Promise<RemovalPlan> {
   const stamp = await currentStamp()
-  return db.transaction('rw', db.categories, db.transactions, db.planItems, db.goals, async () => {
+  return db.transaction('rw', db.categories, db.transactions, db.planItems, db.goals, db.scenarios, async () => {
     const all = await db.categories.toArray()
     const used = usedIds([
       ...(await db.transactions.toArray()),
       ...(await db.planItems.toArray()),
       ...(await db.goals.toArray()),
+      ...scenarioHolds(await db.scenarios.toArray()),
     ]).categories
     const plan = planRemoval(all, used, id)
     const byId = new Map(all.map((c) => [c.id, c]))

@@ -18,6 +18,7 @@ import {
   type PlanItem,
   type Rate,
   type Rhythm,
+  type Scenario,
   type Schedule,
   type Tables,
   type Transaction,
@@ -462,6 +463,65 @@ export function generateFakeData(options: FakeOptions): FakeData {
     limit('clothes', [{ fromMonth: firstMonth, amount: 50_000 }]),
   ]
 
+  /* ---------- Сценарії «Що якби» ---------- */
+  // Теж зі своїм генератором: сценарії не зсувають чисел решти даних.
+  const scenarioRandom = mulberry32(seed ^ 0x51c3a7e9)
+  const scenarioHex = (n: number) => Array.from({ length: n }, () => '0123456789abcdef'[Math.floor(scenarioRandom() * 16)]).join('')
+  const scenarioUid = () => `${scenarioHex(8)}-${scenarioHex(4)}-4${scenarioHex(3)}-a${scenarioHex(3)}-${scenarioHex(12)}`
+  const scenarioStamp = (by: string, now: string): Stamp => ({ by, now, uid: scenarioUid, rev: () => scenarioHex(12) })
+  const once = (anchorDate: IsoDate): Schedule => ({ unit: 'once', every: 1, anchorDate, weekendShift: 'none' })
+  const soon = nowIndex + 2
+  const soonMonth = addMonths(firstMonth, soon)
+  const scenarios = [
+    // Нове авто: перший внесок, новий кредит на три роки, а старий кредит закривається.
+    createRecord<Scenario>(
+      {
+        name: 'Нове авто в кредит',
+        horizonMonths: 12,
+        items: [
+          {
+            type: 'add',
+            id: scenarioUid(),
+            name: 'Перший внесок за авто',
+            kind: 'expense',
+            categoryId: presetId('expense.car'),
+            memberId: null,
+            amount: 450_000,
+            schedule: once(dayIn(soon, 5)),
+            endDate: null,
+          },
+          {
+            type: 'add',
+            id: scenarioUid(),
+            name: 'Кредит за нове авто',
+            kind: 'expense',
+            categoryId: presetId('expense.loans'),
+            memberId: null,
+            amount: 62_000,
+            schedule: { unit: 'month', every: 1, anchorDate: dayIn(soon, 18), weekendShift: 'none' },
+            endDate: dayIn(soon + 35, 18),
+          },
+          { type: 'stop', id: scenarioUid(), planItemId: plans.loan.id, fromMonth: soonMonth },
+        ],
+        appliedDate: null,
+      },
+      scenarioStamp(adam.id, `${addDays(today, -4)}T20:15:00.000Z`),
+    ),
+    // Дрібна економія: без однієї підписки й дешевший тариф.
+    createRecord<Scenario>(
+      {
+        name: 'Менше підписок',
+        horizonMonths: 6,
+        items: [
+          { type: 'stop', id: scenarioUid(), planItemId: plans.netflix.id, fromMonth: addMonths(firstMonth, nowIndex + 1) },
+          { type: 'amount', id: scenarioUid(), planItemId: plans.telecom.id, fromMonth: addMonths(firstMonth, nowIndex + 1), amount: 9_990 },
+        ],
+        appliedDate: null,
+      },
+      scenarioStamp(eve.id, `${addDays(today, -2)}T21:05:00.000Z`),
+    ),
+  ]
+
   return {
     tables: {
       members,
@@ -472,6 +532,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
       budgets,
       goals,
       goalEntries,
+      scenarios,
       rates,
       balanceChecks,
       household: [household],

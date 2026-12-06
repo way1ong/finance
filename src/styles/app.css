@@ -3133,3 +3133,69 @@ button.change-row:active {
   gap: 8px;
   margin-top: 10px;
 }
+
+/* ---------- Що якби ---------- */
+
+/* Тихе слово на місці суми: «нічого не змінює». */
+.row-quiet {
+  font-size: 0.85rem;
+}
+
+/* Кілька рядків пояснення під назвою: кожен із нового рядка. */
+.row-line {
+  display: block;
+}
+
+.row-line + .row-line {
+  margin-top: 2px;
+}
+
+.scenario-result {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+
+.scenario-total-title,
+.scenario-measure-title {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.scenario-total .change-cells,
+.scenario-measure .change-cells {
+  margin-top: 6px;
+}
+
+/* Три суми в рядок мають уміститися й тоді, коли залишок семизначний. */
+.scenario-total .change-cell,
+.scenario-measure .change-cell {
+  padding: 6px;
+}
+
+.scenario-total .change-cell b,
+.scenario-measure .change-cell b {
+  font-size: 0.85rem;
+}
+
+/* Місяць, вибраний на графіку, виділено і в таблиці. */
+.scenario-month.selected .row-label {
+  font-weight: 700;
+}
+
+.scenario-month.selected {
+  background: var(--accent-soft);
+}
+
+.compare-chips {
+  padding: 12px 14px;
+}
+
+/* Пояснення під кнопкою, яку зараз не можна натиснути. */
+.form-note {
+  margin: 0;
+  font-size: 0.85rem;
+  text-align: center;
+  color: var(--muted);
+}
