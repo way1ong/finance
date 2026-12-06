@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dev-dist/
+.wrangler/
+*.local
+.DS_Store
+coverage/
+
+# Справжні фінансові дані ніколи не потрапляють у репозиторій
+finance-*.json
+*.finance.json
+exports/

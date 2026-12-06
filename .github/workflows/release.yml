@@ -1,0 +1,30 @@
+name: Release
+
+# Тег vX.Y.Z → тести, збірка й архів dist/ у GitHub Releases.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Типи, тести, збірка й перевірка готової збірки.
+      - run: npm run build
+      - name: Архів збірки
+        run: cd dist && zip -r "../finance-way1ong-${GITHUB_REF_NAME}-dist.zip" .
+      - name: Випуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "finance-way1ong-${GITHUB_REF_NAME}-dist.zip" \
+            --title "$GITHUB_REF_NAME" --notes "Див. CHANGELOG.md"

@@ -1,0 +1,30 @@
+# Заголовки відповіді. Їх читає Cloudflare Workers (звідти віддається finance.way1ong.eu),
+# а також Cloudflare Pages і Netlify. Для nginx див. deploy/nginx.conf.
+#
+# no-transform: сторінка має дійти до телефона такою, як її зібрано. На власному домені Cloudflare
+# дописує до HTML-сторінок скрипт свого Web Analytics (на безкоштовному плані ввімкнено автоматично,
+# для відвідувачів поза Європою) — проти принципу «жодної мережі, жодної аналітики». no-transform
+# забороняє змінювати файли дорогою. Стереже scripts/check-dist.mjs.
+
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+
+/index.html
+  Cache-Control: no-cache, no-transform
+
+/
+  Cache-Control: no-cache, no-transform
+
+/sw.js
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+  Content-Type: application/manifest+json
+
+# Довгого кешу для файлів із хешем у назві (assets/*) навмисно немає. Правила з цього файлу Cloudflare
+# застосовує й до відповіді «не знайдено», тож телефон міг би на рік запам'ятати, що файлу немає.
+# Користі з довгого кешу теж мало: після встановлення всі файли віддає service worker зі свого сховища.

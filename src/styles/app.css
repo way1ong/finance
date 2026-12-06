@@ -1,0 +1,3644 @@
+/* Лише системні шрифти: жодних завантажень із мережі. */
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --bg: #f2f2f7;
+  --surface: #ffffff;
+  --surface-glass: rgba(255, 255, 255, 0.82);
+  --text: #111827;
+  --muted: #6b7280;
+  --line: rgba(17, 24, 39, 0.1);
+  --accent: #0f766e;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(15, 118, 110, 0.12);
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.1);
+  --positive: #15803d;
+  --positive-soft: rgba(22, 163, 74, 0.14);
+  --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.12);
+  --veil: #f2f2f7;
+  --radius: 14px;
+  --tabbar-h: 58px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1c1c1e;
+    --surface-glass: rgba(28, 28, 30, 0.8);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --line: rgba(255, 255, 255, 0.12);
+    --accent: #2dd4bf;
+    --accent-text: #042f2e;
+    --accent-soft: rgba(45, 212, 191, 0.16);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.16);
+    --positive: #4ade80;
+    --positive-soft: rgba(74, 222, 128, 0.16);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.16);
+    --veil: #000000;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.4;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+html.has-wallpaper body {
+  background: transparent;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pos {
+  color: var(--positive);
+}
+
+.neg,
+.danger-text {
+  color: var(--danger);
+}
+
+.warn {
+  color: var(--warning);
+}
+
+/* ---------- Обої ---------- */
+
+.wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.wallpaper-image {
+  position: absolute;
+  inset: 0;
+  background-size: cover !important;
+  background-position: center !important;
+}
+
+.wallpaper-pattern {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+  background-position: 50% 0;
+}
+
+.wallpaper-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--veil);
+}
+
+html.has-wallpaper .card,
+html.has-wallpaper .tabbar,
+html.has-wallpaper .page-header,
+html.has-wallpaper .segmented,
+html.has-wallpaper .chip:not(.selected),
+html.has-wallpaper .search,
+html.has-wallpaper .form-bottom,
+html.has-wallpaper .form-fields:not(.in-card),
+html.has-wallpaper .form-body {
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+
+/* ---------- Каркас ---------- */
+
+.app {
+  min-height: 100dvh;
+  padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom));
+}
+
+.screen {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.page-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  padding: calc(var(--safe-top) + 8px) 16px 8px;
+  background: var(--bg);
+}
+
+.page-header h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+/* Вкладені екрани з кнопкою «Назад»: заголовок менший, щоб довга назва вмістилася. */
+.page-header .icon-button + h1 {
+  font-size: 1.25rem;
+}
+
+.page-actions {
+  display: flex;
+  margin-left: auto;
+}
+
+.page-actions .icon-button {
+  margin: 0 -10px 0 0;
+}
+
+.page-body {
+  padding: 4px 16px 24px;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-left: -10px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.icon-button.danger {
+  color: var(--danger);
+}
+
+.icon-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.section {
+  margin: 16px 0 0;
+}
+
+.section-title {
+  margin: 0 4px 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+/* На обоях підписи поза картками стоять на напівпрозорій підкладці. */
+html.has-wallpaper .section-title,
+html.has-wallpaper .section-hint,
+html.has-wallpaper .tile-label,
+html.has-wallpaper .list-summary,
+html.has-wallpaper .day-net,
+html.has-wallpaper .page-lead,
+html.has-wallpaper .page-body > .form-meta,
+html.has-wallpaper .section-title-row .link,
+html.has-wallpaper .section-sum,
+html.has-wallpaper .import-body .section > .link {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+html.has-wallpaper .tile-label {
+  align-self: center;
+}
+
+.section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.section-title-row .section-title {
+  margin-bottom: 0;
+}
+
+.section-hint {
+  margin: 8px 4px 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.empty {
+  padding: 20px;
+}
+
+.empty p {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* ---------- Рядки списку ---------- */
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+button.row {
+  cursor: pointer;
+}
+
+button.row:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.row + .row,
+.row + .row-with-trailing,
+.row-with-trailing + .row,
+.row-with-trailing + .row-with-trailing,
+.form-fields.in-card + .row {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+/* Рядок-кнопка й окремі кнопки праворуч від нього. */
+.row-with-trailing {
+  display: flex;
+  align-items: stretch;
+}
+
+.row-with-trailing > .row {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-trailing {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.row-trailing .icon-button {
+  margin: 0;
+}
+
+.row-indent {
+  flex: none;
+  width: 18px;
+}
+
+.row-label {
+  overflow-wrap: anywhere;
+}
+
+.row:disabled,
+.row-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.row-icon {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.row-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.row-detail {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.row-value {
+  color: var(--muted);
+  text-align: right;
+}
+
+.row-check {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.row-chevron {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.month-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ---------- Кнопки й перемикачі ---------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button-plain {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.button-plain.button-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.button-small {
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 0.9rem;
+}
+
+.button-large {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1.05rem;
+}
+
+.segmented {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--line);
+}
+
+.segmented button {
+  flex: 1;
+  min-height: 38px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.segmented button.active {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: auto 1fr 3.2em;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.slider-row input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.slider-row output {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  margin: 8px 4px 0;
+  color: var(--danger);
+}
+
+/* ---------- Вибір обоїв ---------- */
+
+.wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 10px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tile .thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 9 / 14;
+  border-radius: 12px;
+}
+
+.tile.selected .thumb {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tile-label {
+  font-size: 0.8rem;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thumb {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 34px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 7px;
+  background-size: cover !important;
+  background-position: center !important;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* Мальований візерунок у мініатюрі зменшено, щоб було видно, що на ньому. */
+.thumb-pattern {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+  background-position: 50% 0;
+  background-size: 64px 128px;
+}
+
+.tile .thumb-pattern {
+  background-size: 170px 340px;
+}
+
+.thumb-empty {
+  background: repeating-linear-gradient(45deg, var(--surface), var(--surface) 6px, var(--line) 6px, var(--line) 7px);
+}
+
+.thumb-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent-soft);
+}
+
+/* ---------- Нижні вкладки ---------- */
+
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-around;
+  height: calc(var(--tabbar-h) + var(--safe-bottom));
+  padding-bottom: var(--safe-bottom);
+  background: var(--surface);
+  box-shadow: 0 -1px 0 var(--line);
+}
+
+.tabbar button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.tabbar button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabbar button.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------- Банер оновлення ---------- */
+
+.banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 10px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 616px;
+  margin: 0 auto;
+  padding: 10px 10px 10px 16px;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+/* ---------- Екран встановлення ---------- */
+
+.install {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 480px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 24px);
+  text-align: center;
+}
+
+.install-langs {
+  display: flex;
+  gap: 6px;
+  align-self: flex-end;
+}
+
+.install-langs button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.install-langs button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.install-icon {
+  margin-top: 28px;
+  border-radius: 22px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.install h1 {
+  margin: 20px 0 8px;
+  font-size: 1.6rem;
+}
+
+.install-lead {
+  margin: 0 0 20px;
+  color: var(--muted);
+}
+
+.install .notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.install-steps {
+  width: 100%;
+  margin: 16px 0 0;
+  padding: 16px 16px 16px 40px;
+  text-align: left;
+}
+
+.install-steps li + li {
+  margin-top: 10px;
+}
+
+.install-address {
+  margin: 20px 0 0;
+}
+
+.install-warning {
+  margin: 12px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Екран «Оновлення даних»: кнопки на всю ширину, як у першому запуску. */
+.migration .form-actions {
+  align-self: stretch;
+  margin-top: 8px;
+}
+
+.migration .notice {
+  align-self: stretch;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .segmented button,
+  .tile .thumb {
+    transition: background-color 0.15s, outline-color 0.15s;
+  }
+}
+
+/* ---------- Поля форм ---------- */
+
+.form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+  border-radius: var(--radius);
+}
+
+.form-fields.in-card {
+  margin: 0;
+  padding: 16px;
+}
+
+html.has-wallpaper .form-fields:not(.in-card) {
+  padding: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.field-hint {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.field-error {
+  font-size: 0.85rem;
+  color: var(--danger);
+}
+
+.input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  /* 16px: iPhone не збільшує сторінку при фокусі. */
+  font-size: 16px;
+}
+
+.input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+input[type='date'].input {
+  -webkit-appearance: none;
+  appearance: none;
+  text-align: left;
+}
+
+input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+.input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-row .input {
+  flex: 1;
+}
+
+/* Список валют поруч із сумою займає стільки місця, скільки йому треба. */
+.input-row .select {
+  flex: none;
+  width: auto;
+}
+
+.input-row .button {
+  flex: none;
+  min-height: 46px;
+}
+
+.sign-button {
+  min-width: 46px;
+  padding: 0;
+  font-size: 1.25rem;
+}
+
+.notice {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+}
+
+.notice-success {
+  background: var(--positive-soft);
+}
+
+.notice-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.form-fields .notice {
+  margin: 0;
+}
+
+/* На обоях повідомлення й світла кнопка поза карткою стоять на тій самій напівпрозорій підкладці, що й картки. */
+html.has-wallpaper .page-body > .button-plain,
+html.has-wallpaper .page-body > .section > .button-plain,
+html.has-wallpaper .page-body > .notice {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+
+html.has-wallpaper .page-body > .notice-success {
+  background: linear-gradient(var(--positive-soft), var(--positive-soft)), var(--surface-glass);
+}
+
+html.has-wallpaper .page-body > .notice-error {
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--surface-glass);
+}
+
+.form-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.form-actions.row-actions {
+  flex-direction: row;
+  margin-top: 12px;
+}
+
+.form-actions.row-actions > * {
+  flex: 1;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-warn {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* ---------- Звірка залишку ---------- */
+
+.page-lead {
+  margin: 4px 4px 14px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.check-diff {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.check-diff.neg {
+  background: var(--danger-soft);
+}
+
+.check-diff.pos {
+  background: var(--positive-soft);
+}
+
+.check-same {
+  align-self: flex-start;
+  min-height: 32px;
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.swatches button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatches button.selected {
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+.emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 6px;
+}
+
+.emoji-grid button {
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 1.45rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emoji-grid button.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.emoji-own {
+  max-width: 150px;
+  text-align: center;
+}
+
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  line-height: 1;
+}
+
+/* ---------- Чипи ---------- */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chips-break {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.chips-sub {
+  padding-left: 10px;
+  border-left: 3px solid var(--accent-soft);
+}
+
+/* Рядок фільтрів гортається вбік і не переноситься. */
+.chips-scroll {
+  flex-wrap: nowrap;
+  margin: 10px -16px 0;
+  padding: 2px 16px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chips-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.92rem;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.chip.selected {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.chip.muted {
+  opacity: 0.6;
+}
+
+.chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip-emoji {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.chip-caret {
+  font-size: 0.7rem;
+  opacity: 0.7;
+}
+
+/* Прозоре системне поле лежить поверх чипа: дотик відкриває рідний вибір телефона. */
+.chip-control select,
+.chip-control input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.chip-control:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Огляд ---------- */
+
+.summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.metric-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.metric-value {
+  font-size: 1.2rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Плитка-кнопка: залишок відкриває звірку, резервний фонд — його налаштування. */
+.metric-button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.metric-button:active {
+  box-shadow: inset 0 0 0 999px var(--accent-soft);
+}
+
+.metric-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.callout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+}
+
+/* Картка-кнопка: незареєстровані транзакції відкривають свій список. */
+.callout-button {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.callout-button:active {
+  box-shadow: inset 0 0 0 999px var(--accent-soft);
+}
+
+.callout-text {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.callout-danger {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.callout-danger .callout-icon {
+  color: var(--danger);
+}
+
+.callout-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--warning);
+}
+
+.callout-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.callout-main strong {
+  display: block;
+}
+
+.callout-main p {
+  margin: 2px 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.callout .button {
+  flex: none;
+}
+
+.card.empty {
+  margin-top: 12px;
+}
+
+.empty .button {
+  margin-top: 12px;
+}
+
+.empty p:first-child {
+  margin-top: 0;
+}
+
+.bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bar-values {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-values small {
+  min-width: 2.8em;
+  text-align: right;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.bar {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+/* ---------- Перемикач місяця й кнопка «+» ---------- */
+
+.month-nav {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.month-nav .icon-button:last-child {
+  margin: 0 -10px 0 0;
+}
+
+.month-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.month-title:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.page-header .month-title h1 {
+  flex: none;
+  font-size: 1.25rem;
+}
+
+.month-title small {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.fab {
+  position: fixed;
+  right: max(16px, calc(50% - 304px));
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 16px);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+/* Останній рядок списку не ховається під кнопкою «+». */
+.page-body:has(.fab) {
+  padding-bottom: 96px;
+}
+
+/* ---------- Записи ---------- */
+
+.tx-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tx-row:active {
+  background: var(--accent-soft);
+}
+
+.tx-row + .tx-row {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+.tx-emoji {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.tx-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tx-title,
+.tx-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tx-title {
+  font-weight: 500;
+}
+
+/* Назва незареєстрованих транзакцій не обрізається: «витрати» чи «надходження» — її суть. */
+.tx-title-full {
+  white-space: normal;
+}
+
+.tx-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.tx-amount {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tx-amount.income {
+  color: var(--positive);
+}
+
+.tx-amount small {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.list-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 12px 4px 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-net {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-net.pos {
+  color: var(--positive);
+}
+
+.page-body > .button-large {
+  margin-top: 16px;
+}
+
+/* ---------- Форма запису ---------- */
+
+.app-full {
+  padding-bottom: 0;
+}
+
+/* У формі запису банер оновлення не закриває клавіатуру суми. */
+.app-full .banner {
+  top: calc(var(--safe-top) + 8px);
+  bottom: auto;
+}
+
+.form-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+.form-body {
+  flex: 1;
+  padding: 4px 16px 16px;
+}
+
+html.has-wallpaper .form-body {
+  margin: 8px;
+  padding: 12px;
+  border-radius: var(--radius);
+}
+
+.form-body > .input {
+  margin-top: 12px;
+}
+
+.amount-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.amount-display {
+  flex: 1;
+  min-width: 0;
+  font-size: 2.4rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.amount-display.income {
+  color: var(--positive);
+}
+
+.amount-display.empty {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+/* Позначка валюти біля суми, коли вибирати валюту немає з чого. */
+.amount-row.plain {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.amount-unit {
+  flex: none;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.amount-note {
+  margin: 2px 0 0;
+  text-align: right;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Попередження: після запису залишок буде меншим за резервний фонд. */
+.amount-note.warn {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.empty-text {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.form-meta {
+  margin: 14px 4px 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.form-bottom {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px calc(var(--safe-bottom) + 10px);
+  background: var(--bg);
+  box-shadow: 0 -1px 0 var(--line);
+}
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.keypad button {
+  min-height: 46px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 1.35rem;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.keypad button:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.keypad button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* ---------- Вікно підтвердження ---------- */
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog {
+  width: 100%;
+  max-width: 420px;
+  max-height: 100%;
+  padding: 20px;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.dialog h2 {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+}
+
+.dialog-text {
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.dialog-text p {
+  margin: 0 0 8px;
+}
+
+.dialog-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.dialog-actions > * {
+  flex: 1;
+}
+
+/* ---------- Перший запуск ---------- */
+
+.onboarding {
+  display: flex;
+  flex-direction: column;
+  max-width: 520px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: calc(var(--safe-top) + 12px) 20px calc(var(--safe-bottom) + 28px);
+}
+
+.onboarding-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 12px 0 12px;
+  text-align: center;
+}
+
+.onboarding-hero h1 {
+  margin: 20px 0 8px;
+  font-size: 1.6rem;
+}
+
+.onboarding-hero p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.onboarding-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+}
+
+.onboarding-step {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.onboarding-header h1 {
+  margin: 8px 0 6px;
+  font-size: 1.5rem;
+}
+
+.onboarding-header p {
+  margin: 0 0 4px;
+  color: var(--muted);
+}
+
+.onboarding > .card {
+  margin-top: 12px;
+}
+
+/* Курс просто у формі запису. */
+.rate-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.rate-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.rate-inline-row .input {
+  flex: 1;
+  text-align: right;
+}
+
+/* ---------- Імпорт ---------- */
+
+.import-body {
+  flex: 1;
+}
+
+.import-file {
+  padding: 12px 16px;
+}
+
+.import-file p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.import-file .import-file-title {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+/* Довге пояснення: значок стоїть біля заголовка, а не посередині тексту. */
+.callout-long {
+  align-items: flex-start;
+}
+
+/* Підсумок: п'ять чисел в один рядок, щоб усе було видно без прокрутки. */
+.merge-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 12px;
+  padding: 12px 6px;
+}
+
+.merge-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+.merge-stat strong {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.merge-stat span {
+  max-width: 100%;
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.merge-stat.zero strong {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Група, де ще треба щось вирішити. */
+.merge-stat.waiting strong {
+  color: var(--warning);
+}
+
+.merge-accept-all {
+  margin-top: 12px;
+}
+
+.merge-hint {
+  margin: 0 4px 8px;
+}
+
+.merge-more {
+  margin-top: 8px;
+}
+
+.merge-item {
+  padding: 12px 16px 14px;
+}
+
+.merge-item + .merge-item {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+/* Запис без рішення: смужка збоку, доки не вибрано. */
+.merge-item.undecided {
+  box-shadow: inset 4px 0 0 var(--warning);
+}
+
+.merge-item.undecided + .merge-item,
+.merge-item + .merge-item.undecided {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+.merge-item + .merge-item.undecided {
+  box-shadow:
+    inset 4px 0 0 var(--warning),
+    inset 0 1px 0 var(--line);
+}
+
+.merge-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* У картці запис видно цілком: примітка переноситься, а не обрізається. */
+.merge-line .tx-title,
+.merge-line .tx-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.merge-caption {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.merge-meta {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.merge-meta + .merge-caption {
+  margin-top: 12px;
+}
+
+/* Дві версії поруч: ліворуч моя, праворуч із файлу. */
+.merge-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 8px;
+  margin-top: 10px;
+}
+
+.merge-diff-head {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.merge-diff-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.merge-diff-label {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.merge-diff-value {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--line);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.merge-diff-value.theirs {
+  background: var(--accent-soft);
+}
+
+.merge-item .segmented {
+  margin-top: 12px;
+}
+
+/* У картці перемикач лишає свою сіру доріжку й на обоях: скляна злилася б із карткою. */
+html.has-wallpaper .merge-item .segmented {
+  background: var(--line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Три варіанти мають уміститися на вузькому екрані, тож довгий підпис переноситься. */
+.merge-item .segmented button {
+  min-width: 0;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.merge-new.skipped .tx-emoji,
+.merge-new.skipped .tx-main,
+.merge-new.skipped .tx-amount {
+  opacity: 0.4;
+}
+
+.merge-new:disabled {
+  cursor: default;
+}
+
+.merge-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  color: var(--accent-text);
+}
+
+.merge-new[aria-pressed='true'] .merge-check {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  vertical-align: -4px;
+}
+
+.import-status {
+  margin: 0;
+  font-size: 0.85rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.import-status.waiting {
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.import-body .link {
+  margin: 8px 4px 0;
+  text-align: left;
+}
+
+.import-body .link:disabled {
+  opacity: 0.45;
+}
+
+/* ---------- Виписка з банку ---------- */
+
+.statement-steps {
+  margin: 0;
+  padding: 16px 16px 0 38px;
+  font-size: 0.95rem;
+}
+
+.statement-steps li + li {
+  margin-top: 8px;
+}
+
+/* Дії після додавання стоять одразу під підсумком. */
+.statement-after {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.statement-name,
+.statement-sample {
+  overflow-wrap: anywhere;
+}
+
+.statement-sample {
+  display: block;
+  margin-top: 4px;
+}
+
+.import-file .statement-columns {
+  margin-top: 10px;
+}
+
+/* Чотири числа замість п'яти, як у підсумку злиття. */
+.statement-summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.statement-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 16px 10px 6px;
+}
+
+.statement-row + .statement-row {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+/* Рядок без позначки (те, що додати не можна, і попередній перегляд колонок) починається від краю картки. */
+.statement-row > .statement-main:first-child {
+  padding-left: 10px;
+}
+
+.statement-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-top: -8px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.statement-check:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.statement-check[aria-checked='true'] .merge-check {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.statement-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.statement-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Опис із виписки буває довгим: видно два рядки, решта — у примітці запису. */
+.statement-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.statement-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.statement-row.off .statement-text,
+.statement-row.off .tx-amount,
+.statement-row.off .statement-plan {
+  opacity: 0.45;
+}
+
+.statement-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+
+.statement-type .chip {
+  min-height: 34px;
+  font-size: 0.88rem;
+}
+
+.statement-type .link {
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.statement-type .link:disabled {
+  opacity: 0.45;
+}
+
+.statement-plan {
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.statement-unsure {
+  font-size: 0.8rem;
+  color: var(--warning);
+}
+
+.statement-chips {
+  margin-top: 0;
+}
+
+/* Назва колонки зі зразком буває довшою за екран: чип переносить її, а не обрізає. */
+.statement-chips .chip {
+  min-height: 38px;
+  padding: 6px 12px;
+  white-space: normal;
+  text-align: left;
+}
+
+.statement-chips .chip-text {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- План ---------- */
+
+/* Розділи вкладки: календар, платежі, ліміти, прогноз. */
+.plan-tabs {
+  margin-top: 4px;
+}
+
+.section-sum {
+  font-size: 0.92rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Календар на 12 місяців: три місяці в ряд. */
+.plan-calendar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+
+.plan-month {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-month:active {
+  background: var(--accent-soft);
+}
+
+.plan-month-name {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.plan-month strong {
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Місяць, де сума платежів помітно більша за середню. */
+.plan-month.heavy {
+  border-color: transparent;
+  background: var(--warning-soft);
+}
+
+.plan-month.heavy .plan-month-name,
+.plan-month.heavy strong {
+  color: var(--warning);
+}
+
+.plan-month.selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Раз планового платежу: кольоровий край і підпис кажуть, що з ним зараз. */
+.plan-row {
+  --edge: transparent;
+  box-shadow: inset 4px 0 0 var(--edge);
+}
+
+.tx-row + .plan-row {
+  box-shadow:
+    inset 4px 0 0 var(--edge),
+    inset 0 1px 0 var(--line);
+}
+
+.plan-row .tx-sub {
+  white-space: normal;
+}
+
+.plan-row.tone-overdue {
+  --edge: var(--danger);
+}
+
+.plan-row.tone-today,
+.plan-row.tone-soon {
+  --edge: var(--warning);
+}
+
+.plan-row.tone-overdue .tx-sub,
+.tone-text.tone-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.plan-row.tone-today .tx-sub,
+.plan-row.tone-soon .tx-sub,
+.tone-text.tone-today,
+.tone-text.tone-soon {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.plan-row.tone-paid .tx-sub,
+.tone-text.tone-paid {
+  color: var(--positive);
+}
+
+.plan-row.tone-skipped .tx-emoji,
+.plan-row.tone-skipped .tx-title,
+.plan-row.tone-skipped .tx-amount {
+  opacity: 0.5;
+}
+
+.plan-row.tone-skipped .tx-amount > span {
+  text-decoration: line-through;
+}
+
+/* Вікно дій із разом платежу. */
+.dialog-amount {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.dialog-amount.income {
+  color: var(--positive);
+}
+
+.dialog > .button-large {
+  margin-top: 6px;
+}
+
+.dialog-list {
+  display: flex;
+  flex-direction: column;
+  margin: 12px -20px 0;
+}
+
+.dialog-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 0;
+  background: transparent;
+  box-shadow: inset 0 1px 0 var(--line);
+  color: var(--accent);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dialog-action:active {
+  background: var(--accent-soft);
+}
+
+.dialog-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Прозоре поле дати лежить поверх рядка: дотик відкриває системний календар. */
+.dialog-action.cover input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.dialog-action.cover:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.dialog-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 20px 12px;
+}
+
+/* Перемикач «так / ні» у формі. */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.switch-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.switch-label {
+  font-weight: 500;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--line);
+  transition: background-color 0.15s;
+}
+
+.switch > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on > span {
+  transform: translateX(20px);
+}
+
+.switch-row:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Скільки платежів потребують уваги: позначка на вкладці «План». */
+.tabbar button {
+  position: relative;
+}
+
+.tabbar button .tab-badge {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  overflow: visible;
+  border-radius: 9px;
+  /* Один червоний для світлої й темної теми: білі цифри мають лишатися виразними. */
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Вільний залишок на всю ширину, коли перед ним стоять і фонд, і відкладене. */
+.metric-wide {
+  grid-column: 1 / -1;
+}
+
+.callout-icon.ok {
+  color: var(--positive);
+}
+
+/* Рядок про плановий платіж у формі запису. */
+.plan-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 0.92rem;
+}
+
+/* Ліміти: смуга витраченого й риска «де були б витрати за рівного темпу». */
+.limit-bar {
+  position: relative;
+  overflow: visible;
+}
+
+.limit-bar.over > span {
+  background: var(--danger);
+}
+
+.limit-bar > i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
+.bar-row .row-detail {
+  margin-top: 6px;
+}
+
+.section-button {
+  margin-top: 12px;
+}
+
+/* Прогноз: місяць, де залишок менший за фонд або від'ємний, має кольоровий край. */
+.forecast-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.forecast-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.forecast-head strong {
+  flex: none;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.forecast-parts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.forecast-parts > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.forecast-parts b {
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.forecast-parts small {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.forecast-row.short {
+  box-shadow: inset 4px 0 0 var(--warning);
+}
+
+.row + .forecast-row.short {
+  box-shadow:
+    inset 4px 0 0 var(--warning),
+    inset 0 1px 0 var(--line);
+}
+
+.forecast-row.negative {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.row + .forecast-row.negative {
+  box-shadow:
+    inset 4px 0 0 var(--danger),
+    inset 0 1px 0 var(--line);
+}
+
+.row-strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Збори ---------- */
+
+/* Збір у списку: кольоровий край, як у платежів, що потребують уваги. */
+.goal-row {
+  --edge: transparent;
+  box-shadow: inset 4px 0 0 var(--edge);
+}
+
+.goal-row + .goal-row {
+  box-shadow:
+    inset 4px 0 0 var(--edge),
+    inset 0 1px 0 var(--line);
+}
+
+.goal-row.tone-overdue {
+  --edge: var(--danger);
+}
+
+.goal-row.tone-soon {
+  --edge: var(--warning);
+}
+
+.goal-row .row-trailing {
+  padding-right: 12px;
+}
+
+.goal-row .bar-row {
+  align-items: flex-start;
+}
+
+/* У розділі «Збори» рядок широкий: кнопка «Відкласти» стоїть під текстом, а не тисне його збоку. */
+.goal-row-detailed {
+  flex-direction: column;
+}
+
+.goal-row-detailed > .row {
+  flex: none;
+}
+
+.goal-row-detailed .row-trailing {
+  justify-content: flex-end;
+  padding: 0 16px 12px;
+}
+
+/* Кнопка під текстом попередження: довгому тексту не тісно. */
+.callout-main > .button {
+  margin-top: 10px;
+}
+
+/* Шапка збору: емодзі й поступ. */
+.goal-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 14px 16px;
+}
+
+.goal-emoji {
+  flex: none;
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.goal-head-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.goal-head-main .row-detail {
+  margin-top: 6px;
+}
+
+.goal-head-main .bar-head > span:first-child {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Підпис під числом плитки: скільки місяців лишилось до дати збору. */
+.metric-note {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.metric-note.neg {
+  color: var(--danger);
+}
+
+.form-actions.goal-actions {
+  margin-top: 0;
+}
+
+/* Поля у вікні внеску. */
+.dialog-fields {
+  margin-top: 12px;
+}
+
+html.has-wallpaper .dialog .form-fields:not(.in-card) {
+  padding: 0;
+}
+
+.dialog .amount-note {
+  margin-top: 12px;
+  text-align: left;
+}
+
+.dialog-delete {
+  width: 100%;
+  margin-top: 10px;
+}
+
+/* ---------- Аналіз ---------- */
+
+/*
+ * Кольори рядів графіка. Порядок сталий: ряд тримає свій колір у будь-якому періоді й перегляді.
+ * Обидві палітри перевірені на розрізнюваність сусідніх кольорів, зокрема для людей з порушенням
+ * сприйняття кольору; назва ряду завжди підписана поруч, тож колір ніколи не єдина ознака.
+ */
+:root {
+  --series-0: #257de0;
+  --series-1: #f47230;
+  --series-2: #00b894;
+  --series-3: #f2a600;
+  --series-4: #ee7fac;
+  --series-5: #008a17;
+  --series-6: #6a4ce2;
+  --series-7: #ec4647;
+  --series-other: #c3c7cf;
+  --series-shared: #7b8494;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-0: #338ced;
+    --series-1: #e76624;
+    --series-2: #00a888;
+    --series-3: #d28e05;
+    --series-4: #e24d8b;
+    --series-5: #0aac23;
+    --series-6: #9887ef;
+    --series-7: #eb6263;
+    --series-other: #4a4f58;
+    --series-shared: #9aa1ad;
+  }
+}
+
+.paint-slot-0 {
+  --paint: var(--series-0);
+}
+
+.paint-slot-1 {
+  --paint: var(--series-1);
+}
+
+.paint-slot-2 {
+  --paint: var(--series-2);
+}
+
+.paint-slot-3 {
+  --paint: var(--series-3);
+}
+
+.paint-slot-4 {
+  --paint: var(--series-4);
+}
+
+.paint-slot-5 {
+  --paint: var(--series-5);
+}
+
+.paint-slot-6 {
+  --paint: var(--series-6);
+}
+
+.paint-slot-7 {
+  --paint: var(--series-7);
+}
+
+.paint-other {
+  --paint: var(--series-other);
+}
+
+.paint-shared {
+  --paint: var(--series-shared);
+}
+
+.paint-accent {
+  --paint: var(--accent);
+}
+
+.paint-unrecorded {
+  --paint: var(--muted);
+}
+
+/* Власний колір персонажа приходить змінною з його запису. */
+.paint-own {
+  --paint: var(--paint-own);
+}
+
+@media (prefers-color-scheme: dark) {
+  @supports (color: color-mix(in srgb, red, blue)) {
+    /* Кольори персонажів підібрані для світлого тла: на темному вони світлішають. */
+    .paint-own {
+      --paint: color-mix(in srgb, var(--paint-own) 68%, #ffffff);
+    }
+  }
+}
+
+.analysis-period {
+  margin-top: 10px;
+}
+
+/* На найвужчих екранах чотири періоди мають уміститися в один рядок. */
+@media (max-width: 359px) {
+  .analysis-period .segmented button {
+    padding-inline: 2px;
+    font-size: 0.82rem;
+  }
+
+  .change-cell {
+    padding-inline: 6px;
+  }
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.scope-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+html.has-wallpaper .scope-label {
+  padding: 2px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* Вибране для окремого перегляду: хрестик прибирає вибір. */
+.scope-chip {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.segmented-compact {
+  padding: 2px;
+  border-radius: 10px;
+}
+
+.segmented-compact button {
+  flex: none;
+  min-height: 30px;
+  padding: 2px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.chart-card {
+  padding: 12px 12px 14px;
+}
+
+.chart-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Стовпці гортаються вбік, а підписи осі стоять на місці. */
+.chart-frame {
+  display: flex;
+  align-items: flex-start;
+}
+
+.chart-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chart-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.chart-canvas {
+  position: relative;
+  height: 216px;
+}
+
+.chart-svg {
+  display: block;
+}
+
+.chart-axis {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 216px;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.chart-axis span {
+  position: absolute;
+  left: 6px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+/* Вибраний місяць: смуга на всю висоту графіка. */
+.chart-band {
+  fill: var(--accent-soft);
+}
+
+/* Незареєстровані транзакції заштриховані: це єдиний ряд, якого ніхто не вносив. */
+.chart-svg .paint:not(.paint-unrecorded) {
+  fill: var(--paint);
+}
+
+.hatch-ground {
+  fill: var(--line);
+}
+
+.hatch-ink {
+  fill: var(--muted);
+}
+
+/* Неповний місяць: його сума ще не остаточна. */
+.chart-partial {
+  opacity: 0.4;
+}
+
+.sign-pos {
+  fill: var(--positive);
+}
+
+.sign-neg {
+  fill: var(--danger);
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--paint);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart-dot {
+  fill: var(--paint);
+}
+
+.chart-marker {
+  fill: var(--paint);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.chart-trend,
+.chart-average {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.chart-trend {
+  stroke-dasharray: 6 4;
+}
+
+.chart-average {
+  stroke-dasharray: 1 4;
+  opacity: 0.8;
+}
+
+/* У порівнянні рядів кожен має лінію тренду свого кольору. */
+.chart-trend.own,
+.chart-average.own {
+  stroke: var(--paint);
+}
+
+.chart-level {
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.chart-month {
+  fill: var(--muted);
+  font-size: 10px;
+}
+
+.chart-month.selected {
+  fill: var(--text);
+  font-weight: 700;
+}
+
+.chart-year {
+  font-size: 9px;
+  font-weight: 400;
+}
+
+/* Прозора кнопка на всю смугу місяця: у вузький стовпець пальцем не влучити. */
+.chart-hit {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.chart-hit:focus-visible {
+  outline-offset: -2px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--paint);
+}
+
+.swatch.paint-unrecorded,
+.segment.paint-unrecorded {
+  background: repeating-linear-gradient(45deg, var(--muted) 0 2px, var(--line) 2px 5px);
+}
+
+.chart-toggles {
+  margin-top: 12px;
+}
+
+.chip-toggle {
+  min-height: 34px;
+  font-size: 0.85rem;
+}
+
+/* Зразок лінії на перемикачі: він же підписує її на графіку. */
+.sample {
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+}
+
+.sample-average {
+  border-top-style: dotted;
+}
+
+.sample-unrecorded {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 3px;
+  background: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 5px);
+}
+
+/* Рівень резервного фонду на графіку — дрібний пунктир; зразок у підписі такий самий. */
+.sample-level {
+  border-top-style: dotted;
+  border-top-color: var(--warning);
+}
+
+.chart-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 0.82rem;
+}
+
+.chart-caption {
+  margin: 12px 0 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.chart-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.month-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 2px;
+}
+
+.month-stepper .icon-button {
+  margin: 0 -8px;
+}
+
+.table-note {
+  margin: 0;
+  padding: 0 14px 4px;
+  text-align: center;
+}
+
+.structure {
+  padding: 8px 14px 2px;
+}
+
+.structure-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Структура місяця: одна смуга, поділена на частини; між частинами — проміжок кольору тла. */
+.segment-bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+}
+
+.segment {
+  display: flex;
+  flex-basis: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 3px;
+  background: var(--paint);
+  overflow: hidden;
+}
+
+.segment:first-child {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.segment:last-child {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.segment-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+/* На жовтому й на світло-сірому білого не прочитати. */
+.paint-slot-3 .segment-label {
+  color: #111827;
+}
+
+.paint-other .segment-label {
+  color: var(--text);
+}
+
+.paint-unrecorded .segment-label {
+  display: none;
+}
+
+.table-window {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.change-row {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+button.change-row {
+  cursor: pointer;
+}
+
+button.change-row:active {
+  background: var(--accent-soft);
+}
+
+.change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.change-emoji {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.change-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-total .change-name {
+  font-weight: 700;
+}
+
+.change-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Три порівняння в ряд: до попереднього місяця, до середнього, до торік. */
+/* Три порівняння в рядок. Число не рветься посередині: якщо на вузькому екрані три клітинки
+   не вміщаються, остання переходить на новий рядок. */
+.change-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.change-cell {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--line);
+  white-space: nowrap;
+}
+
+.change-cell small {
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.change-cell b {
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-cell > span {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* ---------- Поради ---------- */
+
+.advice-list {
+  display: grid;
+  gap: 8px;
+}
+
+.advice-list > .callout {
+  margin-top: 0;
+}
+
+.advice-critical {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.advice-critical .callout-icon {
+  color: var(--danger);
+}
+
+.advice-info .callout-icon {
+  color: var(--accent);
+}
+
+/* Рівень поради словом: колір і значок — не єдина ознака. */
+.advice-level {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.advice-critical .advice-level {
+  color: var(--danger);
+}
+
+.advice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ---------- Що якби ---------- */
+
+/* Тихе слово на місці суми: «нічого не змінює». */
+.row-quiet {
+  font-size: 0.85rem;
+}
+
+/* Кілька рядків пояснення під назвою: кожен із нового рядка. */
+.row-line {
+  display: block;
+}
+
+.row-line + .row-line {
+  margin-top: 2px;
+}
+
+.scenario-result {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+
+.scenario-total-title,
+.scenario-measure-title {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.scenario-total .change-cells,
+.scenario-measure .change-cells {
+  margin-top: 6px;
+}
+
+/* Три суми в рядок мають уміститися й тоді, коли залишок семизначний. */
+.scenario-total .change-cell,
+.scenario-measure .change-cell {
+  padding: 6px;
+}
+
+.scenario-total .change-cell b,
+.scenario-measure .change-cell b {
+  font-size: 0.85rem;
+}
+
+/* Місяць, вибраний на графіку, виділено і в таблиці. */
+.scenario-month.selected .row-label {
+  font-weight: 700;
+}
+
+.scenario-month.selected {
+  background: var(--accent-soft);
+}
+
+.compare-chips {
+  padding: 12px 14px;
+}
+
+/* Пояснення під кнопкою, яку зараз не можна натиснути. */
+.form-note {
+  margin: 0;
+  font-size: 0.85rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* ---------- PIN ---------- */
+
+/* Заставка й екран входу закривають усе під собою разом з обоями й відкритими вікнами. */
+.lock {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(var(--safe-top) + 16px) 20px calc(var(--safe-bottom) + 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  text-align: center;
+}
+
+/* Вміст посередині, а на низькому екрані прокручується й не обрізається згори. */
+.lock::before,
+.lock::after {
+  content: '';
+  flex: 1;
+}
+
+/* Застосунку під заставкою не видно, його не торкнутися й не почути читачем екрана. */
+#root.under-lock > :not(.lock) {
+  visibility: hidden;
+}
+
+.lock-icon {
+  flex: none;
+  border-radius: 18px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+.lock h1 {
+  margin: 16px 0 0;
+  font-size: 1.3rem;
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 20px 0 0;
+}
+
+.pin-dot {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.pin-dot.filled {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.pin-pad {
+  width: 100%;
+  max-width: 300px;
+  margin: 20px auto 0;
+  gap: 10px;
+}
+
+.pin-pad button {
+  min-height: 58px;
+  font-size: 1.5rem;
+}
+
+/* Місце під повідомлення тримається завжди: клавіші не стрибають, коли воно з'являється. */
+.pin-message {
+  min-height: 2.8em;
+  max-width: 300px;
+  margin: 12px auto 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.pin-message.error {
+  color: var(--danger);
+}
+
+.lock-forgot {
+  flex: none;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.pin-card {
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.pin-card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+/* На білій картці клавіші мають власне тло, інакше це просто цифри. */
+.pin-card .pin-pad button {
+  min-height: 50px;
+  background: var(--bg);
+}
+
+.lock .dialog {
+  text-align: left;
+}
+
+.pin-card .notice {
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.pin-card > .button {
+  margin-top: 8px;
+}
+
+.pin-actions {
+  display: flex;
+  gap: 10px;
+  max-width: 300px;
+  margin: 8px auto 0;
+}
+
+.pin-actions > * {
+  flex: 1;
+}
+
+.lock:focus-visible {
+  outline: none;
+}
+
+/* Посилання «Не пам'ятаю PIN» під клавішами. */
+.pin-forget {
+  display: block;
+  min-height: 44px;
+  margin: 0 auto 4px;
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
+/* ---------- Вхід за відбитком ---------- */
+
+.lock-text {
+  flex: none;
+  max-width: 320px;
+  margin: 12px 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.lock-action {
+  flex: none;
+  max-width: 320px;
+  margin-top: 12px;
+}
+
+.lock-text + .lock-action {
+  margin-top: 20px;
+}
+
+.lock .notice {
+  flex: none;
+  max-width: 320px;
+  text-align: left;
+}
+
+/* Кнопка відбитка над клавішами PIN; без PIN вона на екрані головна. */
+.lock-biometric {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lock-biometric.primary {
+  gap: 10px;
+  min-height: 56px;
+  margin-top: 28px;
+  padding: 0 26px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.05rem;
+}
+
+.lock-refused {
+  flex: none;
+}
+
+/* Під клавішами PIN уже є місце для повідомлення: друге, порожнє, там зайве. */
+.pin-message + .lock-refused:empty {
+  display: none;
+}
+
+/* Картка підтвердження телефоном: знак, заголовок, пояснення й кнопки одна під одною. */
+.biometric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.biometric-mark {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.biometric-card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.biometric-text {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.biometric-card .notice {
+  margin: 0;
+  text-align: left;
+}
+
+.lock .biometric-card {
+  flex: none;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 16px;
+}
+
+/* ---------- Графік погашення кредиту ---------- */
+
+/* Рядки графіка беруть вигляд у таблиці змін: дата й платіж, а під ними три клітинки. */
+.loan-rows > .change-row:first-child {
+  box-shadow: none;
+}
+
+.loan-status {
+  font-size: 0.85rem;
+}
+
+.loan-status.tone-skipped {
+  color: var(--muted);
+}
+
+.loan-earlier {
+  margin-bottom: 8px;
+}
+
+.loan-note {
+  margin-top: 4px;
+}
