@@ -9,6 +9,8 @@ interface LockScreenProps {
   pin: StoredPin
   attempts: PinAttempts
   onUnlock: () => void
+  /** Файли з цього телефона зашифровано паролем: про це нагадують перед стиранням даних. */
+  filePassword?: boolean
   /**
    * Застосунок сховано, але PIN ще не питають: видно лише назву. Так знімок екрана, який телефон
    * показує в списку відкритих застосунків, не містить грошей.
@@ -17,7 +19,7 @@ interface LockScreenProps {
 }
 
 /** Екран входу з PIN. Закриває собою все, що під ним. */
-export function LockScreen({ pin, attempts, onUnlock, covered = false }: LockScreenProps) {
+export function LockScreen({ pin, attempts, onUnlock, filePassword = false, covered = false }: LockScreenProps) {
   const { t } = useI18n()
   const [forgot, setForgot] = useState<'info' | 'confirm' | null>(null)
   const [erasing, setErasing] = useState(false)
@@ -83,7 +85,8 @@ export function LockScreen({ pin, attempts, onUnlock, covered = false }: LockScr
           onCancel={() => setForgot(null)}
           onConfirm={() => void erase()}
         >
-          {t('pin.eraseText')}
+          <p>{t('pin.eraseText')}</p>
+          {filePassword && <p>{t('pin.eraseTextPassword')}</p>}
         </ConfirmDialog>
       )}
     </div>

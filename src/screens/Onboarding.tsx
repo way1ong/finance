@@ -6,6 +6,7 @@ import { useSettings } from '../app/settings'
 import { useToday } from '../app/today'
 import { Avatar } from '../components/Avatar'
 import { Field, Notice, Select, TextInput } from '../components/Fields'
+import { FilePasswordDialog } from '../components/FilePasswordDialog'
 import { Icon } from '../components/Icon'
 import { ListRow } from '../components/ListRow'
 import { MemberFields } from '../components/MemberFields'
@@ -16,10 +17,10 @@ import { defaultEmoji, groupMembers, nextColor } from '../lib/members'
 import type { MemberKind } from '../lib/model'
 import { CURRENCY_CATALOG, DEFAULT_BASE_CURRENCY, decimalsOf, parseAmount, parseSignedAmount } from '../lib/money'
 import { MONTH_START_MAX, MONTH_START_MIN } from '../lib/month'
-import { checkImportFile, IMPORT_ACCEPT, restoreFromFile } from '../services/exchange'
+import { checkImport, checkImportFile, IMPORT_ACCEPT, restoreFromFile, setExportPassword, type ImportCheck } from '../services/exchange'
 import { chooseMe, createMe, startFresh } from '../services/onboarding'
 import type { MemberInput } from '../services/store'
-import { importErrorKey } from './Exchange'
+import { importErrorKey, type LockedFile } from './Exchange'
 
 const PEOPLE: readonly MemberKind[] = ['adult', 'child']
 const DAYS = Array.from({ length: MONTH_START_MAX - MONTH_START_MIN + 1 }, (_, i) => String(MONTH_START_MIN + i))
@@ -80,6 +81,7 @@ function FreshFlow() {
   const [reserveText, setReserveText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [locked, setLocked] = useState<LockedFile | null>(null)
 
   const go = (next: Step) => {
     setError(null)
@@ -94,10 +96,36 @@ function FreshFlow() {
     setError(null)
     setBusy(true)
     try {
-      const check = await checkImportFile(file)
-      if (!check.ok) return setError(t(importErrorKey(check)))
-      await restoreFromFile(check.file)
+      await restore(await checkImportFile(file))
     } catch {
+      setError(t('exchange.errorInvalid'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Відновлює дані з перевіреного файлу; зашифрований файл спершу питає пароль. */
+  const restore = async (check: ImportCheck) => {
+    if (check.ok) {
+      await restoreFromFile(check.file)
+      setLocked(null)
+    } else if (check.reason === 'password') {
+      setLocked({ text: check.text, tried: check.tried })
+    } else {
+      setLocked(null)
+      setError(t(importErrorKey(check)))
+    }
+  }
+
+  const unlock = async (password: string, remember: boolean) => {
+    if (!locked) return
+    setBusy(true)
+    try {
+      const check = await checkImport(locked.text, password)
+      if (check.ok && remember) await setExportPassword(password)
+      await restore(check)
+    } catch {
+      setLocked(null)
       setError(t('exchange.errorInvalid'))
     } finally {
       setBusy(false)
@@ -168,6 +196,15 @@ function FreshFlow() {
           hidden
           onChange={(e) => void onFile(e.target.files?.[0])}
         />
+        {locked && (
+          <FilePasswordDialog
+            tried={locked.tried}
+            hasOwn={false}
+            busy={busy}
+            onSubmit={(password, remember) => void unlock(password, remember)}
+            onCancel={() => setLocked(null)}
+          />
+        )}
       </>
     )
   } else if (step === 'me') {

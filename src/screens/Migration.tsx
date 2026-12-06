@@ -59,7 +59,10 @@ export function MigrationScreen({ pending, onContinue }: MigrationScreenProps) {
           {saved ? t('migration.continue') : t('migration.skip')}
         </button>
       </div>
-      <p className="install-warning">{t('migration.note')}</p>
+      <p className="install-warning">
+        {t('migration.note')}
+        {pending.copy.encrypted ? ` ${t('migration.encrypted')}` : ''}
+      </p>
     </main>
   )
 }

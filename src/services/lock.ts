@@ -2,6 +2,7 @@ import Dexie from 'dexie'
 import { DB_NAME, db } from '../db/db'
 import { isLanguage, type Language } from '../lib/language'
 import { NO_ATTEMPTS, PIN_MAX, PIN_MIN, createPinRecord, isPinRecord, type PinAttempts, type PinRecord } from '../lib/pin'
+import { isValidPassword } from '../lib/secretBox'
 
 /**
  * PIN застосунку у сховищі телефона. PIN — локальне налаштування: у файл обміну він не потрапляє.
@@ -20,9 +21,14 @@ export interface LockState {
   attempts: PinAttempts
   /** Мова, вибрана на цьому телефоні; `null`, якщо її не вибирали. */
   language: Language | null
+  /** Файли з цього телефона зашифровано паролем: після стирання даних він знадобиться, щоб їх повернути. */
+  filePassword: boolean
 }
 
-const NO_LOCK: LockState = { pin: null, attempts: NO_ATTEMPTS, language: null }
+const NO_LOCK: LockState = { pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false }
+
+/** Чи значення з бази — пароль файлу. */
+export const isFilePassword = (value: unknown): boolean => typeof value === 'string' && isValidPassword(value)
 
 /** Чи значення з бази — запис PIN, який можна перевірити. */
 export function isStoredPin(value: unknown): value is StoredPin {
@@ -56,11 +62,15 @@ async function withLocal<T>(name: string, fallback: T, action: (local: Dexie.Tab
 /** PIN, лічильник невдалих спроб і мова цього телефона. Бази не змінює. */
 export function readLock(name = DB_NAME): Promise<LockState> {
   return withLocal(name, NO_LOCK, async (local) => {
-    const [pin, attempts, language] = (await local.bulkGet(['pin', 'pinAttempts', 'language'])) as ({ value?: unknown } | undefined)[]
+    const [pin, attempts, language, password] = (await local.bulkGet(['pin', 'pinAttempts', 'language', 'exportPassword'])) as (
+      | { value?: unknown }
+      | undefined
+    )[]
     return {
       pin: isStoredPin(pin?.value) ? pin.value : null,
       attempts: toAttempts(attempts?.value),
       language: isLanguage(language?.value) ? language.value : null,
+      filePassword: isFilePassword(password?.value),
     }
   })
 }

@@ -1085,6 +1085,8 @@ export const hu: Dictionary = {
   'pin.eraseTitle': 'Törli az összes adatot ezen a telefonon?',
   'pin.eraseText':
     'Ez nem vonható vissza. A tételek, a terv, a gyűjtések és a beállítások eltűnnek erről a telefonról. A másik telefonon és a mentett fájlokban semmi sem változik.',
+  'pin.eraseTextPassword':
+    'Az erről a telefonról küldött fájlok jelszóval vannak titkosítva: az adatok fájlból való visszaállításához szükség lesz rá. Ha nem emlékszik a jelszóra, nézze meg a másik telefonon: „Továbbiak → Fájlcsere → A fájl jelszava”.',
   'pin.eraseConfirm': 'Mindent törlök',
   'pin.done.set': 'A PIN-kód bekapcsolva.',
   'pin.done.changed': 'A PIN-kód megváltozott.',
@@ -1103,4 +1105,48 @@ export const hu: Dictionary = {
   'pin.repeat': 'Ismételje meg a PIN-kódot',
   'pin.mismatch': 'A két PIN-kód nem egyezik. Írja be újra az új PIN-kódot.',
   'pin.lengthHint': '{min}–{max} számjegy.',
+
+  // A fájl jelszava
+  'exchange.password': 'A fájl jelszava',
+  'exchange.passwordOn': 'beállítva',
+  'exchange.passwordOff': 'nincs',
+  'exchange.encrypted': 'A fájl jelszóval lesz titkosítva.',
+  'exchange.notEncrypted': 'Jelszó nélkül a fájlt bárki elolvashatja, akihez eljut.',
+  'exchange.errorDamaged': 'A titkosított fájl megsérült, nem nyitható meg. Kérje, hogy küldjék el újra.',
+  'migration.encrypted': 'A másolat ennek a telefonnak a fájljelszavával van titkosítva.',
+  'password.about':
+    'Jelszóval az exportfájl titkosítva van: jelszó nélkül sem az üzenetküldő, sem a felhőtárhely, sem idegen nem tudja elolvasni.',
+  'password.aboutBoth': 'Állítsa be ugyanezt a jelszót a másik telefonon is – így a fájlok kérdés nélkül megnyílnak.',
+  'password.aboutStored':
+    'A jelszót ez a telefon tárolja, hogy ne kelljen minden alkalommal beírni. Ne használja az e-mailje vagy a bankja jelszavát.',
+  'password.aboutForgot':
+    'Az elfelejtett jelszó nem állítható vissza: a régi fájl nélküle nem nyitható meg. Amíg az adatok a telefonon vannak, a jelszó módosítható, és új fájl készíthető.',
+  'password.field': 'Jelszó',
+  'password.fieldNew': 'Új jelszó',
+  'password.hint': 'Legalább {min} karakter. A kis- és nagybetűk különböznek.',
+  'password.tooShort': 'A jelszó túl rövid: legalább {min} karakter kell.',
+  'password.tooLong': 'A jelszó túl hosszú: legfeljebb {max} karakter lehet.',
+  'password.show': 'Mutat',
+  'password.hide': 'Elrejt',
+  'password.set': 'Jelszó beállítása',
+  'password.change': 'Jelszó módosítása',
+  'password.remove': 'Jelszó eltávolítása',
+  'password.reveal': 'Jelszó megjelenítése',
+  'password.conceal': 'Jelszó elrejtése',
+  'password.on': 'A jelszó be van állítva',
+  'password.onDetail': 'Az erről a telefonról küldött fájlok titkosítva vannak.',
+  'password.done.set': 'A jelszó beállítva. Az erről a telefonról küldött fájlok mostantól titkosítva vannak.',
+  'password.done.changed': 'A jelszó megváltozott. A régi fájlokat a régi jelszó nyitja.',
+  'password.done.removed': 'A jelszó eltávolítva. Az új fájlok nincsenek titkosítva.',
+  'password.removeTitle': 'Eltávolítja a jelszót?',
+  'password.removeText':
+    'Az erről a telefonról küldött új fájlok nem lesznek titkosítva. A régi fájlok titkosítva maradnak: megnyitásukhoz be kell írni a jelszót.',
+  'password.askTitle': 'A fájl titkosítva van',
+  'password.askText': 'Írja be azt a jelszót, amely azon a telefonon van beállítva, ahol ez a fájl készült.',
+  'password.askSavedFailed': 'Ennek a telefonnak a jelszava nem illett a fájlhoz.',
+  'password.wrong': 'A jelszó nem megfelelő.',
+  'password.open': 'Megnyitás',
+  'password.remember': 'Jelszó megjegyzése ezen a telefonon',
+  'password.rememberHint': 'Az erről a telefonról küldött fájlok is ezzel lesznek titkosítva.',
+  'password.replace': 'Legyen ez ennek a telefonnak a jelszava',
 }

@@ -20,7 +20,7 @@ describe('PIN у сховищі телефона', () => {
   it('без бази й без PIN: замка немає, і читання нічого не створює', async () => {
     db.close()
     await Dexie.delete(db.name)
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null })
+    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
     expect(await Dexie.exists(db.name)).toBe(false)
     // Лічильник у неіснуючу базу теж не пишеться й нічого не створює.
     await saveAttempts(FAILED)
@@ -39,6 +39,7 @@ describe('PIN у сховищі телефона', () => {
     const lock = await readLock()
     expect(lock.language).toBe('hu')
     expect(lock.attempts).toEqual(NO_ATTEMPTS)
+    expect(lock.filePassword).toBe(false)
     expect(lock.pin?.length).toBe(6)
     expect(await verifyPin('271828', lock.pin!)).toBe(true)
     expect(await verifyPin('271829', lock.pin!)).toBe(false)
@@ -62,6 +63,15 @@ describe('PIN у сховищі телефона', () => {
     expect(lock.attempts).toEqual(NO_ATTEMPTS)
     expect(await verifyPin('4321', lock.pin!)).toBe(true)
     expect(await verifyPin('1234', lock.pin!)).toBe(false)
+  })
+
+  it('екран входу знає, чи зашифровано файли з цього телефона', async () => {
+    await setPin('1234')
+    await setLocal('exportPassword', 'сімейний пароль')
+    expect((await readLock()).filePassword).toBe(true)
+    // Непридатне значення паролем не вважається.
+    await setLocal('exportPassword', '123')
+    expect((await readLock()).filePassword).toBe(false)
   })
 
   it('вимкнений PIN не лишає слідів', async () => {
@@ -88,7 +98,7 @@ describe('PIN у сховищі телефона', () => {
     await setLocal('pin', { ...stored, salt: 7 })
     await setLocal('pinAttempts', { failed: -1, lastFailedAt: 5 })
     await setLocal('language', 'xx')
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null })
+    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
 
     expect(toAttempts(undefined)).toEqual(NO_ATTEMPTS)
     expect(toAttempts({ failed: 2.5, lastFailedAt: null })).toEqual(NO_ATTEMPTS)
@@ -111,7 +121,7 @@ describe('PIN у сховищі телефона', () => {
 
     await eraseDevice()
     expect(await Dexie.exists(db.name)).toBe(false)
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null })
+    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
 
     await db.open()
     expect(await db.household.count()).toBe(0)

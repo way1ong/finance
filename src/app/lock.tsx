@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LockScreen } from '../components/LockScreen'
 import { shouldRelock } from '../lib/pin'
-import { isStoredPin, toAttempts } from '../services/lock'
+import { isFilePassword, isStoredPin, toAttempts } from '../services/lock'
 import { useLocal } from './queries'
 
 type State = 'open' | 'covered' | 'locked'
@@ -19,6 +19,7 @@ const nowIso = () => new Date().toISOString()
 export function LockGuard({ children }: { children: ReactNode }) {
   const stored = useLocal<unknown>('pin')
   const attempts = useLocal<unknown>('pinAttempts')
+  const filePassword = useLocal<unknown>('exportPassword')
   const pin = isStoredPin(stored) ? stored : null
   const enabled = pin !== null
   const [state, setState] = useState<State>('open')
@@ -100,7 +101,13 @@ export function LockGuard({ children }: { children: ReactNode }) {
     <>
       {children}
       {pin && state !== 'open' && (
-        <LockScreen pin={pin} attempts={toAttempts(attempts)} covered={state === 'covered'} onUnlock={unlock} />
+        <LockScreen
+          pin={pin}
+          attempts={toAttempts(attempts)}
+          filePassword={isFilePassword(filePassword)}
+          covered={state === 'covered'}
+          onUnlock={unlock}
+        />
       )}
     </>
   )

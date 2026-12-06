@@ -64,7 +64,7 @@ export function Boot({ prepareDevice, children }: BootProps) {
   if (typeof lock === 'object' && language) {
     return (
       <I18nProvider lang={language}>
-        <LockScreen pin={lock.pin} attempts={lock.attempts} onUnlock={() => setLock('open')} />
+        <LockScreen pin={lock.pin} attempts={lock.attempts} filePassword={lock.filePassword} onUnlock={() => setLock('open')} />
       </I18nProvider>
     )
   }
