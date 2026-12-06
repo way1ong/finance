@@ -12,7 +12,6 @@ import { analysisScreen } from './screens/Analysis'
 import { BalanceCheckScreen } from './screens/BalanceCheck'
 import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
 import { ExchangeScreen } from './screens/Exchange'
-import { ExportPasswordScreen } from './screens/ExportPassword'
 import { HouseholdScreen } from './screens/Household'
 import { ImportScreen } from './screens/Import'
 import { InstallScreen } from './screens/Install'
@@ -21,7 +20,6 @@ import { MemberFormScreen, MembersScreen } from './screens/Members'
 import { More } from './screens/More'
 import { Onboarding } from './screens/Onboarding'
 import { Overview } from './screens/Overview'
-import { PinScreen } from './screens/Pin'
 import { planScreen } from './screens/Plan'
 import { RecordForm } from './screens/RecordForm'
 import { Records } from './screens/Records'
@@ -62,11 +60,9 @@ function moreScreen({ rest, query }: Route): ReactNode {
     case 'household':
       return item === 'check' ? <BalanceCheckScreen id={sub} /> : <HouseholdScreen />
     case 'exchange':
-      return item === 'import' ? <ImportScreen /> : item === 'password' ? <ExportPasswordScreen /> : <ExchangeScreen />
+      return item === 'import' ? <ImportScreen /> : <ExchangeScreen />
     case 'statement':
       return item === 'review' ? <StatementReviewScreen /> : item === 'columns' ? <StatementColumnsScreen /> : <StatementScreen />
-    case 'pin':
-      return <PinScreen />
     default:
       return <More />
   }

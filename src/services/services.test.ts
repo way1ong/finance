@@ -637,7 +637,7 @@ describe('експорт і відновлення', () => {
     await db.transactions.put({ ...edited, baseRev: edited.rev })
     await saveTransaction({ ...expense(), date: edited.date, amount: edited.amount + 1, currency: 'HUF', categoryId: edited.categoryId }, edited.id)
     const prepared = await prepareExport('0.4.0')
-    const check = await checkImport(prepared.text)
+    const check = checkImport(prepared.text)
     if (!check.ok) throw new Error('expected ok')
     const inFile = check.file.tables.transactions.find((t) => t.id === edited.id)!
     expect(inFile.baseRev).toBe(edited.rev)
@@ -678,8 +678,8 @@ describe('експорт і відновлення', () => {
     const newer = await prepareExport('0.2.0')
     await wipe()
     await setLocal('deviceId', 'device-b')
-    const first = await checkImport(newer.text)
-    const stale = await checkImport(older.text)
+    const first = checkImport(newer.text)
+    const stale = checkImport(older.text)
     if (!first.ok || !stale.ok) throw new Error('expected ok')
     await restoreFromFile(first.file)
     await createMe({ name: 'Єва', kind: 'adult', emoji: '👩', color: '#db2777' })
@@ -846,7 +846,7 @@ describe('злиття', () => {
   }
   /** Файл обміну з телефона, на якому зараз тест. */
   const exportFile = async () => {
-    const check = await checkImport((await prepareExport('0.4.0')).text)
+    const check = checkImport((await prepareExport('0.4.0')).text)
     if (!check.ok) throw new Error('expected ok')
     return check.file
   }
@@ -1535,7 +1535,6 @@ describe('оновлення бази з версії 6', () => {
     await seedV6()
     const pending = await checkMigration('0.11.0', name, new Date(2026, 11, 5, 15, 42))
     expect(pending?.from).toBe(6)
-    expect(pending?.copy.encrypted).toBe(false)
     const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; tables: Record<string, unknown[]> }
     expect(raw.formatVersion).toBe(5)
     expect(Object.keys(raw.tables).sort()).toEqual([...TABLE_NAMES].sort())
@@ -1688,7 +1687,7 @@ describe('збори', () => {
     await saveGoalEntry({ goalId: id, date: '2026-12-05', amount: 200_000, note: '' })
     await saveTransaction(expense({ goalId: id }))
     const before = await readTables()
-    const check = await checkImport((await prepareExport('0.6.0')).text)
+    const check = checkImport((await prepareExport('0.6.0')).text)
     expect(check.ok).toBe(true)
     if (!check.ok) return
     expect(check.file.formatVersion).toBe(FORMAT_VERSION)
@@ -1987,7 +1986,7 @@ describe('план: платежі, винятки, ліміти', () => {
     await saveBudget('preset.expense.food', 200_000, '2026-12')
     await saveTransaction(expense({ planItemId: itemId, dueDate: '2099-01-01' }))
     const before = await readTables()
-    const check = await checkImport((await prepareExport('0.5.0')).text)
+    const check = checkImport((await prepareExport('0.5.0')).text)
     expect(check.ok).toBe(true)
     if (!check.ok) return
     expect(check.file.tables.planItems).toEqual(before.planItems)
@@ -2286,13 +2285,13 @@ describe('сценарії «Що якби»', () => {
     // Другий телефон: та сама база до перенесення, і там сценарій теж перенесли.
     await wipe()
     await setLocal('deviceId', 'device-b')
-    const start = await checkImport(draft)
+    const start = checkImport(draft)
     expect(start.ok).toBe(true)
     if (!start.ok) return
     await restoreFromFile(start.file)
     await chooseMe((await db.members.toArray()).find((m) => m.name === 'Єва')!.id)
     await transferScenario(id)
-    const check = await checkImport(exported)
+    const check = checkImport(exported)
     expect(check.ok).toBe(true)
     if (!check.ok) return
     const preview = await previewImport(check.file)
@@ -2346,7 +2345,7 @@ describe('сценарії «Що якби»', () => {
     const other = await saveScenario({ name: 'Порожній', horizonMonths: 3 })
     await transferScenario(other)
     const before = await readTables()
-    const check = await checkImport((await prepareExport('0.8.0')).text)
+    const check = checkImport((await prepareExport('0.8.0')).text)
     expect(check.ok).toBe(true)
     if (!check.ok) return
     expect(check.file.formatVersion).toBe(FORMAT_VERSION)

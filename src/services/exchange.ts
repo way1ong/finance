@@ -16,15 +16,11 @@ import {
 } from '../lib/exchange'
 import { applyMerge, mergeBlocker, planMerge, type MergeChoices, type MergePlan } from '../lib/merge'
 import { TABLE_NAMES, type TableName, type Tables } from '../lib/model'
-import { decryptText, encryptText, isSecretText, isValidPassword } from '../lib/secretBox'
 import { checked } from './store'
 
 /**
  * Обмін файлом: повний експорт, злиття файлу другого телефона за правилами `lib/merge.ts`
  * і повне відновлення з файлу (заміна всіх даних) — для власної резервної копії.
- *
- * Якщо на телефоні встановлено пароль файлу, експорт шифрується ним (`lib/secretBox.ts`):
- * звичайний файл обміну лежить усередині зашифрованої обгортки, і формат самого файлу той самий.
  */
 
 const SYNCED = TABLE_NAMES.map((name) => db[name])
@@ -49,42 +45,14 @@ export interface PreparedExport {
   name: string
   text: string
   exportedAt: string
-  /** Вміст зашифровано паролем файлу цього телефона. */
-  encrypted: boolean
-}
-
-/** Пароль, яким цей телефон шифрує файли й пробує відкрити чужі; `null` — файли не шифруються. */
-export async function getExportPassword(): Promise<string | null> {
-  const value = await getLocal<unknown>('exportPassword')
-  return typeof value === 'string' && isValidPassword(value) ? value : null
-}
-
-/** Пароль не годиться: закороткий, задовгий або не текст. */
-export class PasswordError extends Error {
-  constructor() {
-    super('this password cannot be used')
-    this.name = 'PasswordError'
-  }
-}
-
-/** Встановлює або замінює пароль файлу. Старі файли лишаються зашифрованими старим паролем. */
-export async function setExportPassword(password: string): Promise<void> {
-  if (!isValidPassword(password)) throw new PasswordError()
-  await setLocal('exportPassword', password.normalize('NFC'))
-}
-
-/** Прибирає пароль: наступні файли з цього телефона не шифруються. */
-export async function removeExportPassword(): Promise<void> {
-  await db.local.delete('exportPassword')
 }
 
 /** Готує файл експорту наперед, щоб «Поділитися» викликалося одразу по натисканню. */
 export async function prepareExport(appVersion: string): Promise<PreparedExport> {
-  const [tables, deviceId, memberId, password] = await Promise.all([
+  const [tables, deviceId, memberId] = await Promise.all([
     readTables(),
     getLocal<string>('deviceId'),
     getLocal<string>('memberId'),
-    getExportPassword(),
   ])
   const now = new Date()
   const file = buildExport(tables, {
@@ -94,13 +62,7 @@ export async function prepareExport(appVersion: string): Promise<PreparedExport>
     memberId: memberId ?? null,
   })
   const me = tables.members.find((m) => m.id === memberId)
-  const plain = serializeExport(file)
-  return {
-    name: exportFileName(now, me?.name ?? ''),
-    text: password === null ? plain : await encryptText(plain, password),
-    exportedAt: file.exportedAt,
-    encrypted: password !== null,
-  }
+  return { name: exportFileName(now, me?.name ?? ''), text: serializeExport(file), exportedAt: file.exportedAt }
 }
 
 export type ExportOutcome = 'shared' | 'downloaded' | 'cancelled'
@@ -152,18 +114,11 @@ export const IMPORT_ACCEPT = 'application/json,.json,text/plain,application/octe
 /** Найбільший файл, який застосунок береться читати. Справжній експорт у сотні разів менший. */
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024
 
-/** Який пароль уже пробували на зашифрованому файлі: жодного, пароль цього телефона чи щойно введений. */
-export type PasswordTried = 'none' | 'saved' | 'typed'
-
 export type ImportCheck =
-  | { ok: true; file: ExportFile; /** Файл був зашифрований. */ encrypted: boolean }
+  | { ok: true; file: ExportFile }
   | ParseFailure
   /** Телефон не дав прочитати файл. */
   | { ok: false; reason: 'unreadable' }
-  /** Файл зашифровано, і потрібен пароль. `text` — вміст файлу, щоб перевірити його ще раз із паролем. */
-  | { ok: false; reason: 'password'; text: string; tried: PasswordTried }
-  /** Зашифрований файл пошкоджено: його не відкриє жоден пароль. */
-  | { ok: false; reason: 'damaged' }
 
 /** Читає вибраний файл і перевіряє його. Завеликий файл не читається взагалі. */
 export async function checkImportFile(file: Blob): Promise<ImportCheck> {
@@ -177,28 +132,9 @@ export async function checkImportFile(file: Blob): Promise<ImportCheck> {
   return checkImport(text)
 }
 
-/**
- * Перевіряє вміст файлу імпорту: схема й версія формату. Що з файлом можна зробити, каже `previewImport`.
- *
- * Зашифрований файл спершу розшифровується: паролем `typed`, якщо його введено, інакше паролем
- * цього телефона. Якщо пароль не підійшов або його немає, відповідь — `password`, і перевірку
- * повторюють із введеним паролем. Бази не змінює.
- */
-export async function checkImport(text: string, typed?: string): Promise<ImportCheck> {
-  if (!isSecretText(text)) {
-    const parsed = parseExport(text)
-    return parsed.ok ? { ...parsed, encrypted: false } : parsed
-  }
-  const saved = typed === undefined ? await getExportPassword() : null
-  // Без пароля це перевірка самого файлу: пошкоджений чи надто новий видно одразу.
-  const opened = await decryptText(text, typed ?? saved ?? '')
-  if (opened.ok) {
-    const parsed = parseExport(opened.text)
-    return parsed.ok ? { ...parsed, encrypted: true } : parsed
-  }
-  if (opened.reason === 'damaged') return { ok: false, reason: 'damaged' }
-  if (opened.reason === 'newer') return { ok: false, reason: 'newer', formatVersion: opened.version }
-  return { ok: false, reason: 'password', text, tried: typed !== undefined ? 'typed' : saved !== null ? 'saved' : 'none' }
+/** Перевіряє вміст файлу імпорту: схема й версія формату. Що з файлом можна зробити, каже `previewImport`. */
+export function checkImport(text: string): ImportCheck {
+  return parseExport(text)
 }
 
 /** Чи є в базі дані, що синхронізуються (тобто чи пройдено перший запуск). */

@@ -6,22 +6,17 @@ import { useLocal } from '../app/queries'
 import { navigate } from '../app/router'
 import { ConfirmDialog } from '../components/Dialog'
 import { Notice } from '../components/Fields'
-import { FilePasswordDialog } from '../components/FilePasswordDialog'
 import { ListRow } from '../components/ListRow'
 import { Page, Section } from '../components/Page'
 import { dateTime } from '../lib/format'
-import { isValidPassword } from '../lib/secretBox'
 import {
-  checkImport,
   checkImportFile,
   deliverExport,
   getSnapshotTime,
   IMPORT_ACCEPT,
   prepareExport,
-  setExportPassword,
   undoLastImport,
   type ImportCheck,
-  type PasswordTried,
   type PreparedExport,
 } from '../services/exchange'
 import type { MessageKey } from '../i18n/dictionaries'
@@ -32,11 +27,8 @@ const REFRESH_MS = 30_000
 /** Повідомлення стоїть у картці тієї дії, якої стосується: так його видно без прокрутки. */
 type Message = { kind: 'success' | 'error' | 'info'; text: string; place: 'export' | 'import' }
 
-/** Файл, який не можна імпортувати й на який пароля не питають. */
-export type ImportRefusal = Exclude<ImportCheck, { ok: true } | { reason: 'password' }>
-
 /** Текст помилки для файлу, який не можна імпортувати. */
-export function importErrorKey(check: ImportRefusal): MessageKey {
+export function importErrorKey(check: Exclude<ImportCheck, { ok: true }>): MessageKey {
   switch (check.reason) {
     case 'newer':
       return 'exchange.errorNewer'
@@ -44,25 +36,15 @@ export function importErrorKey(check: ImportRefusal): MessageKey {
       return 'exchange.errorInvalid'
     case 'unreadable':
       return 'exchange.errorRead'
-    case 'damaged':
-      return 'exchange.errorDamaged'
     default:
       return 'exchange.errorNotFinance'
   }
-}
-
-/** Зашифрований файл, що чекає на пароль. */
-export interface LockedFile {
-  text: string
-  tried: PasswordTried
 }
 
 export function ExchangeScreen() {
   const { t, locale } = useI18n()
   const { outcome } = useImportSession()
   const lastExportAt = useLocal<string>('lastExportAt')
-  const storedPassword = useLocal<unknown>('exportPassword')
-  const hasPassword = typeof storedPassword === 'string' && isValidPassword(storedPassword)
   const snapshotAt = useLiveQuery(async () => (await getSnapshotTime()) ?? null, [])
   const fileInput = useRef<HTMLInputElement>(null)
   const prepared = useRef<PreparedExport | null>(null)
@@ -70,8 +52,6 @@ export function ExchangeScreen() {
   const [message, setMessageState] = useState<Message | null>(null)
   const [confirmUndo, setConfirmUndo] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [locked, setLocked] = useState<LockedFile | null>(null)
-  const [unlocking, setUnlocking] = useState(false)
 
   // Нове повідомлення заступає підсумок останнього імпорту.
   const setMessage = (next: Message | null) => {
@@ -88,16 +68,13 @@ export function ExchangeScreen() {
         prepared.current = next
         setReady(true)
       })
-    // Зі зміною пароля старий готовий файл уже не годиться: кнопка чекає на новий.
-    prepared.current = null
-    setReady(false)
     refresh()
     const timer = setInterval(refresh, REFRESH_MS)
     return () => {
       cancelled = true
       clearInterval(timer)
     }
-  }, [snapshotAt, hasPassword])
+  }, [snapshotAt])
 
   const doExport = async () => {
     const file = prepared.current
@@ -117,35 +94,11 @@ export function ExchangeScreen() {
     if (fileInput.current) fileInput.current.value = ''
     if (!file) return
     setMessage(null)
-    accept(await checkImportFile(file))
-  }
-
-  const accept = (check: ImportCheck) => {
-    if (check.ok) {
-      setLocked(null)
-      // Що з файлом можна зробити, показує екран імпорту; база до підтвердження не змінюється.
-      beginImport(check.file)
-      navigate('more/exchange/import')
-      return
-    }
-    if (check.reason === 'password') return setLocked({ text: check.text, tried: check.tried })
-    setLocked(null)
-    setMessage({ kind: 'error', text: t(importErrorKey(check)), place: 'import' })
-  }
-
-  const unlock = async (password: string, remember: boolean) => {
-    if (!locked) return
-    setUnlocking(true)
-    try {
-      const check = await checkImport(locked.text, password)
-      if (check.ok && remember) await setExportPassword(password)
-      accept(check)
-    } catch {
-      setLocked(null)
-      setMessage({ kind: 'error', text: t('exchange.errorRead'), place: 'import' })
-    } finally {
-      setUnlocking(false)
-    }
+    const check = await checkImportFile(file)
+    if (!check.ok) return setMessage({ kind: 'error', text: t(importErrorKey(check)), place: 'import' })
+    // Що з файлом можна зробити, показує екран імпорту; база до підтвердження не змінюється.
+    beginImport(check.file)
+    navigate('more/exchange/import')
   }
 
   const undo = async () => {
@@ -170,16 +123,8 @@ export function ExchangeScreen() {
           <span className="field-hint">
             {lastExportAt ? t('exchange.lastExport', { time: dateTime(lastExportAt, locale) }) : t('exchange.neverExported')}
           </span>
-          {storedPassword !== undefined && <span className="field-hint">{t(hasPassword ? 'exchange.encrypted' : 'exchange.notEncrypted')}</span>}
           {message?.place === 'export' && <Notice kind={message.kind}>{message.text}</Notice>}
         </div>
-        <ListRow
-          icon="lock"
-          label={t('exchange.password')}
-          value={storedPassword === undefined ? undefined : t(hasPassword ? 'exchange.passwordOn' : 'exchange.passwordOff')}
-          chevron
-          onClick={() => navigate('more/exchange/password')}
-        />
       </Section>
 
       <Section title={t('exchange.import')} hint={t('exchange.importHint')}>
@@ -207,16 +152,6 @@ export function ExchangeScreen() {
         hidden
         onChange={(e) => void onFile(e.target.files?.[0])}
       />
-
-      {locked && (
-        <FilePasswordDialog
-          tried={locked.tried}
-          hasOwn={hasPassword}
-          busy={unlocking}
-          onSubmit={(password, remember) => void unlock(password, remember)}
-          onCancel={() => setLocked(null)}
-        />
-      )}
 
       {confirmUndo && (
         <ConfirmDialog

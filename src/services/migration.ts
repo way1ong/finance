@@ -2,7 +2,6 @@ import Dexie from 'dexie'
 import { DB_NAME, DB_VERSION } from '../db/db'
 import { buildLegacyExport, exportFileName } from '../lib/exchange'
 import { isLanguage, type Language } from '../lib/language'
-import { encryptText, isValidPassword } from '../lib/secretBox'
 import type { PreparedExport } from './exchange'
 
 /**
@@ -89,9 +88,6 @@ export async function checkMigration(appVersion: string, name = DB_NAME, now = n
     const memberId = valueOf(local, 'memberId')
     const deviceId = valueOf(local, 'deviceId')
     const language = valueOf(local, 'language')
-    // Телефон шифрує свої файли — копія теж не має лежати відкритою.
-    const password = valueOf(local, 'exportPassword')
-    const secret = typeof password === 'string' && isValidPassword(password) ? password : null
     const me = tables.members!.find((row) => (row as { id?: unknown } | null)?.id === memberId) as { name?: unknown } | undefined
     const file = buildLegacyExport(tables, legacy.formatVersion, {
       appVersion,
@@ -104,9 +100,8 @@ export async function checkMigration(appVersion: string, name = DB_NAME, now = n
       language: isLanguage(language) ? language : null,
       copy: {
         name: exportFileName(now, typeof me?.name === 'string' ? me.name : ''),
-        text: secret === null ? JSON.stringify(file) : await encryptText(JSON.stringify(file), secret),
+        text: JSON.stringify(file),
         exportedAt: file.exportedAt,
-        encrypted: secret !== null,
       },
     }
   } catch {

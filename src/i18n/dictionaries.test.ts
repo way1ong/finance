@@ -35,7 +35,7 @@ describe('словники', () => {
 describe('format', () => {
   it('підставляє значення', () => {
     expect(format('Етап {n}', { n: 1 })).toBe('Етап 1')
-    expect(translate('hu', 'pin.lengthHint', { min: 4, max: 8 })).toBe('4–8 számjegy.')
+    expect(translate('hu', 'more.built', { date: '2026. 12. 06.' })).toBe('Készült: 2026. 12. 06.')
   })
 
   it('лишає невідому підстановку видимою', () => {
