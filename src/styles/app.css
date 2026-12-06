@@ -3506,6 +3506,120 @@ button.change-row:active {
   outline: none;
 }
 
+/* Посилання «Не пам'ятаю PIN» під клавішами. */
+.pin-forget {
+  display: block;
+  min-height: 44px;
+  margin: 0 auto 4px;
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
+/* ---------- Вхід за відбитком ---------- */
+
+.lock-text {
+  flex: none;
+  max-width: 320px;
+  margin: 12px 0 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.lock-action {
+  flex: none;
+  max-width: 320px;
+  margin-top: 12px;
+}
+
+.lock-text + .lock-action {
+  margin-top: 20px;
+}
+
+.lock .notice {
+  flex: none;
+  max-width: 320px;
+  text-align: left;
+}
+
+/* Кнопка відбитка над клавішами PIN; без PIN вона на екрані головна. */
+.lock-biometric {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lock-biometric.primary {
+  gap: 10px;
+  min-height: 56px;
+  margin-top: 28px;
+  padding: 0 26px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.05rem;
+}
+
+.lock-refused {
+  flex: none;
+}
+
+/* Під клавішами PIN уже є місце для повідомлення: друге, порожнє, там зайве. */
+.pin-message + .lock-refused:empty {
+  display: none;
+}
+
+/* Картка підтвердження телефоном: знак, заголовок, пояснення й кнопки одна під одною. */
+.biometric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 16px;
+  text-align: center;
+}
+
+.biometric-mark {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.biometric-card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.biometric-text {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
+.biometric-card .notice {
+  margin: 0;
+  text-align: left;
+}
+
+.lock .biometric-card {
+  flex: none;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 16px;
+}
+
 /* ---------- Графік погашення кредиту ---------- */
 
 /* Рядки графіка беруть вигляд у таблиці змін: дата й платіж, а під ними три клітинки. */

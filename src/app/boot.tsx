@@ -3,13 +3,10 @@ import { LockScreen } from '../components/LockScreen'
 import { setLocal } from '../db/db'
 import { pickLanguage } from '../lib/language'
 import { MigrationScreen } from '../screens/Migration'
-import { readLock, type LockState, type StoredPin } from '../services/lock'
+import { readLock, type LockState } from '../services/lock'
 import { checkMigration, type PendingMigration } from '../services/migration'
 import { initDevice } from '../services/startup'
 import { I18nProvider } from './i18n'
-
-/** На телефоні встановлено PIN, і його ще не ввели. */
-type Locked = LockState & { pin: StoredPin }
 
 interface BootProps {
   /** Готувати сховище після запуску: так для встановленого застосунку й комп'ютера, ні для вкладки на телефоні. */
@@ -21,17 +18,18 @@ interface BootProps {
  * Запуск. Доки не з'ясовано, чи чекає на телефоні оновлення даних, базу ніхто не відкриває:
  * усе, що читає з неї, лежить у `children` і з'являється лише після цього.
  *
- * Якщо на телефоні встановлено PIN, його питають найперше: уже екран оновлення даних пропонує
- * зберегти копію всіх даних.
+ * Якщо на телефоні ввімкнено PIN чи вхід за відбитком, вхід питають найперше: уже екран оновлення
+ * даних пропонує зберегти копію всіх даних.
  */
 export function Boot({ prepareDevice, children }: BootProps) {
-  const [lock, setLock] = useState<'reading' | 'open' | Locked>('reading')
+  // Стан замка — це ще не введений PIN чи не підтверджений відбиток.
+  const [lock, setLock] = useState<'reading' | 'open' | LockState>('reading')
   const [state, setState] = useState<'checking' | 'ready' | PendingMigration>('checking')
 
   useEffect(() => {
     let alive = true
     void readLock().then((found) => {
-      if (alive) setLock(found.pin ? { ...found, pin: found.pin } : 'open')
+      if (alive) setLock(found.pin || found.biometric ? found : 'open')
     })
     return () => {
       alive = false
@@ -64,7 +62,14 @@ export function Boot({ prepareDevice, children }: BootProps) {
   if (typeof lock === 'object' && language) {
     return (
       <I18nProvider lang={language}>
-        <LockScreen pin={lock.pin} attempts={lock.attempts} filePassword={lock.filePassword} onUnlock={() => setLock('open')} />
+        <LockScreen
+          pin={lock.pin}
+          biometric={lock.biometric}
+          attempts={lock.attempts}
+          deviceId={lock.deviceId}
+          filePassword={lock.filePassword}
+          onUnlock={() => setLock('open')}
+        />
       </I18nProvider>
     )
   }

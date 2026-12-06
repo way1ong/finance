@@ -10,6 +10,7 @@ import { UpdateBanner } from './components/UpdateBanner'
 import { WallpaperLayer } from './components/Wallpaper'
 import { analysisScreen } from './screens/Analysis'
 import { BalanceCheckScreen } from './screens/BalanceCheck'
+import { BiometricScreen } from './screens/Biometric'
 import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
 import { ExchangeScreen } from './screens/Exchange'
 import { ExportPasswordScreen } from './screens/ExportPassword'
@@ -67,6 +68,8 @@ function moreScreen({ rest, query }: Route): ReactNode {
       return item === 'review' ? <StatementReviewScreen /> : item === 'columns' ? <StatementColumnsScreen /> : <StatementScreen />
     case 'pin':
       return <PinScreen />
+    case 'biometric':
+      return <BiometricScreen />
     default:
       return <More />
   }

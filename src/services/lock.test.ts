@@ -2,13 +2,29 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DB_VERSION, FinanceDb, db, getLocal, setLocal } from '../db/db'
+import type { BiometricKey } from '../lib/biometric'
 import { generateFakeData } from '../lib/fakeData'
 import { NO_ATTEMPTS, verifyPin, type PinAttempts } from '../lib/pin'
-import { eraseDevice, isStoredPin, readLock, removePin, saveAttempts, setPin, toAttempts } from './lock'
+import {
+  eraseDevice,
+  isStoredPin,
+  readLock,
+  removeBiometricKey,
+  removePin,
+  resetPin,
+  saveAttempts,
+  saveBiometricKey,
+  setPin,
+  toAttempts,
+  type LockState,
+} from './lock'
 import { checkMigration } from './migration'
 import { startFresh } from './onboarding'
 
 const FAILED: PinAttempts = { failed: 5, lastFailedAt: '2026-12-06T10:00:00.000Z' }
+const NO_LOCK: LockState = { pin: null, biometric: null, attempts: NO_ATTEMPTS, language: null, filePassword: false, deviceId: null }
+const KEY: BiometricKey = { version: 1, id: 'AQIDBAUGBwg', createdAt: '2026-12-06T09:00:00.000Z' }
+const KEY_2: BiometricKey = { version: 1, id: 'CQoLDA0ODxA', createdAt: '2026-12-06T09:30:00.000Z' }
 
 describe('PIN у сховищі телефона', () => {
   beforeEach(async () => {
@@ -20,10 +36,12 @@ describe('PIN у сховищі телефона', () => {
   it('без бази й без PIN: замка немає, і читання нічого не створює', async () => {
     db.close()
     await Dexie.delete(db.name)
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
+    expect(await readLock()).toEqual(NO_LOCK)
     expect(await Dexie.exists(db.name)).toBe(false)
-    // Лічильник у неіснуючу базу теж не пишеться й нічого не створює.
+    // Лічильник, ключ відбитка і зняття PIN у неіснуючу базу теж не пишуться й нічого не створюють.
     await saveAttempts(FAILED)
+    await saveBiometricKey(KEY)
+    await resetPin()
     expect(await Dexie.exists(db.name)).toBe(false)
   })
 
@@ -98,12 +116,84 @@ describe('PIN у сховищі телефона', () => {
     await setLocal('pin', { ...stored, salt: 7 })
     await setLocal('pinAttempts', { failed: -1, lastFailedAt: 5 })
     await setLocal('language', 'xx')
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
+    await setLocal('biometricKey', { ...KEY, id: 'AQ==' })
+    await setLocal('deviceId', '')
+    expect(await readLock()).toEqual(NO_LOCK)
 
     expect(toAttempts(undefined)).toEqual(NO_ATTEMPTS)
     expect(toAttempts({ failed: 2.5, lastFailedAt: null })).toEqual(NO_ATTEMPTS)
     expect(toAttempts({ failed: 3, lastFailedAt: 12 })).toEqual({ failed: 3, lastFailedAt: null })
     expect(toAttempts(FAILED)).toEqual(FAILED)
+  })
+
+  it('вхід за відбитком: ключ читається на запуску разом із номером телефона, вимкнення слідів не лишає', async () => {
+    await setLocal('deviceId', 'device-a')
+    expect((await readLock()).biometric).toBeNull()
+    await saveBiometricKey(KEY)
+    expect(await getLocal('biometricKey')).toEqual(KEY)
+
+    db.close()
+    const lock = await readLock()
+    expect(lock.biometric).toEqual(KEY)
+    expect(lock.deviceId).toBe('device-a')
+    expect(lock.pin).toBeNull()
+
+    // Запуск: база ще закрита, а телефон створив новий ключ замість загубленого.
+    await saveBiometricKey(KEY_2)
+    expect(db.isOpen()).toBe(false)
+    expect((await readLock()).biometric).toEqual(KEY_2)
+
+    await db.open()
+    await removeBiometricKey()
+    expect(await getLocal('biometricKey')).toBeUndefined()
+    expect((await readLock()).biometric).toBeNull()
+  })
+
+  it('PIN і відбиток живуть окремо: вимкнення одного не чіпає другого', async () => {
+    await setPin('1234')
+    await saveBiometricKey(KEY)
+    await removePin()
+    expect((await readLock()).biometric).toEqual(KEY)
+    await setPin('1234')
+    await removeBiometricKey()
+    const lock = await readLock()
+    expect(lock.biometric).toBeNull()
+    expect(lock.pin?.length).toBe(4)
+  })
+
+  it('забутий PIN знімається без втрати даних: і у відкритому застосунку, і на екрані входу', async () => {
+    await startFresh({
+      me: { name: 'Адам', kind: 'adult', emoji: '🧔', color: '#0f766e' },
+      others: [],
+      baseCurrency: 'HUF',
+      monthStartDay: 1,
+      openingBalance: 100_000,
+      openingDate: '2026-12-01',
+      reserveFund: 0,
+    })
+    await setPin('1234')
+    await saveAttempts(FAILED)
+    await saveBiometricKey(KEY)
+
+    // Застосунок відкрито: запис іде через базу.
+    await resetPin()
+    expect(await getLocal('pin')).toBeUndefined()
+    expect(await getLocal('pinAttempts')).toBeUndefined()
+
+    // Екран входу: база закрита.
+    await setPin('4321')
+    await saveAttempts(FAILED)
+    db.close()
+    await resetPin()
+    expect(db.isOpen()).toBe(false)
+    const lock = await readLock()
+    expect(lock.pin).toBeNull()
+    expect(lock.attempts).toEqual(NO_ATTEMPTS)
+    // Відбиток і дані на місці.
+    expect(lock.biometric).toEqual(KEY)
+    await db.open()
+    expect(await db.household.count()).toBe(1)
+    expect(await db.members.count()).toBe(1)
   })
 
   it('забутий PIN: дані стерто, застосунок починає з першого запуску', async () => {
@@ -121,7 +211,7 @@ describe('PIN у сховищі телефона', () => {
 
     await eraseDevice()
     expect(await Dexie.exists(db.name)).toBe(false)
-    expect(await readLock()).toEqual({ pin: null, attempts: NO_ATTEMPTS, language: null, filePassword: false })
+    expect(await readLock()).toEqual(NO_LOCK)
 
     await db.open()
     expect(await db.household.count()).toBe(0)
@@ -190,6 +280,9 @@ describe('PIN і база попередньої версії', () => {
     expect(lock.language).toBe('en')
     await saveAttempts(FAILED, name)
     expect((await readLock(name)).attempts).toEqual(FAILED)
+    await saveBiometricKey(KEY, name)
+    expect((await readLock(name)).biometric).toEqual(KEY)
+    expect((await readLock(name)).deviceId).toBe('device-old')
 
     expect(await versionOnDisk()).toBe(5)
     expect(DB_VERSION).toBeGreaterThan(5)
@@ -198,13 +291,32 @@ describe('PIN і база попередньої версії', () => {
     // PIN і спроби — локальні налаштування: у копію перед оновленням вони не потрапляють.
     expect(pending!.copy.text).not.toContain('pinAttempts')
     expect(pending!.copy.text).not.toContain('c2FsdHNhbHRzYWx0c2FsdA==')
+    expect(pending!.copy.text).not.toContain('biometricKey')
+    expect(pending!.copy.text).not.toContain(KEY.id)
 
     // Після оновлення PIN на місці.
     const upgraded = new FinanceDb(name)
     await upgraded.open()
     expect(upgraded.verno).toBe(DB_VERSION)
     expect(isStoredPin((await upgraded.local.get('pin'))?.value)).toBe(true)
+    expect((await upgraded.local.get('biometricKey'))?.value).toEqual(KEY)
     upgraded.close()
+  })
+
+  it('зняття забутого PIN на екрані входу бази не оновлює', async () => {
+    await seedOld()
+    const raw = new Dexie(name)
+    await raw.open()
+    await raw.table('local').put({ key: 'pin', value: { version: 1, salt: 'c2FsdHNhbHRzYWx0c2FsdA==', hash: 'aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g=', iterations: 150000, length: 4 } })
+    raw.close()
+    await saveAttempts(FAILED, name)
+
+    await resetPin(name)
+    const lock = await readLock(name)
+    expect(lock.pin).toBeNull()
+    expect(lock.attempts).toEqual(NO_ATTEMPTS)
+    expect(await versionOnDisk()).toBe(5)
+    expect((await checkMigration('0.15.0', name))?.from).toBe(5)
   })
 
   it('стирання чужої бази не чіпає відкриту', async () => {

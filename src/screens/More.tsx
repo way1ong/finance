@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useBiometricSupport } from '../app/biometric'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
 import { isStandalone } from '../app/install'
@@ -8,6 +9,7 @@ import { navigate } from '../app/router'
 import { useSettings } from '../app/settings'
 import { ListRow } from '../components/ListRow'
 import { Page, Section } from '../components/Page'
+import { isBiometricKey } from '../lib/biometric'
 import { dateTime } from '../lib/format'
 import { isStoredPin } from '../services/lock'
 import { storageState, type StorageState } from '../services/startup'
@@ -30,6 +32,8 @@ export function More() {
   const { household, members, me } = useData()
   const lastExportAt = useLocal<string>('lastExportAt')
   const pin = useLocal<unknown>('pin')
+  const biometricKey = useLocal<unknown>('biometricKey')
+  const biometricSupport = useBiometricSupport()
   const { check, checkForUpdate, offlineReady, needRefresh, applyUpdate } = usePwa()
   const [storage, setStorage] = useState<StorageState>('unknown')
 
@@ -67,6 +71,17 @@ export function More() {
           value={pin === undefined ? undefined : t(isStoredPin(pin) ? 'more.pinOn' : 'more.pinOff')}
           chevron
           onClick={() => navigate('more/pin')}
+        />
+        <ListRow
+          icon="fingerprint"
+          label={t('more.biometric')}
+          value={
+            biometricKey === undefined || biometricSupport === 'checking'
+              ? undefined
+              : t(biometricSupport === 'unavailable' ? 'more.biometricUnavailable' : isBiometricKey(biometricKey) ? 'more.pinOn' : 'more.pinOff')
+          }
+          chevron
+          onClick={() => navigate('more/biometric')}
         />
       </Section>
 

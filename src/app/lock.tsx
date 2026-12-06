@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { LockScreen } from '../components/LockScreen'
+import { isBiometricKey } from '../lib/biometric'
 import { shouldRelock } from '../lib/pin'
 import { isFilePassword, isStoredPin, toAttempts } from '../services/lock'
 import { useLocal } from './queries'
@@ -12,16 +13,19 @@ const BEAT_MS = 5_000
 const nowIso = () => new Date().toISOString()
 
 /**
- * PIN після запуску. Щойно застосунок ховають, його закриває заставка з назвою; якщо повернутися
- * пізніше, ніж за хвилину, вона питає PIN. Сам застосунок під заставкою лишається як був: незбережена
- * форма після введення PIN стоїть на місці. PIN на запуску питає `Boot`.
+ * Вхід після запуску: PIN, відбиток або обидва. Щойно застосунок ховають, його закриває заставка
+ * з назвою; якщо повернутися пізніше, ніж за хвилину, вона питає вхід. Сам застосунок під заставкою
+ * лишається як був: незбережена форма після входу стоїть на місці. Вхід на запуску питає `Boot`.
  */
 export function LockGuard({ children }: { children: ReactNode }) {
   const stored = useLocal<unknown>('pin')
   const attempts = useLocal<unknown>('pinAttempts')
   const filePassword = useLocal<unknown>('exportPassword')
+  const storedKey = useLocal<unknown>('biometricKey')
+  const deviceId = useLocal<unknown>('deviceId')
   const pin = isStoredPin(stored) ? stored : null
-  const enabled = pin !== null
+  const biometric = isBiometricKey(storedKey) ? storedKey : null
+  const enabled = pin !== null || biometric !== null
   const [state, setState] = useState<State>('open')
   const current = useRef<State>('open')
   // Коли застосунок востаннє було видно: мить, коли його сховали, або останній удар «пульсу».
@@ -100,10 +104,12 @@ export function LockGuard({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      {pin && state !== 'open' && (
+      {enabled && state !== 'open' && (
         <LockScreen
           pin={pin}
+          biometric={biometric}
           attempts={toAttempts(attempts)}
+          deviceId={typeof deviceId === 'string' ? deviceId : null}
           filePassword={isFilePassword(filePassword)}
           covered={state === 'covered'}
           onUnlock={unlock}

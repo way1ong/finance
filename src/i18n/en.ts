@@ -858,6 +858,8 @@ export const en: Dictionary = {
   'more.members': 'Members',
   'more.currencies': 'Currencies and rates',
   'more.pin': 'PIN',
+  'more.biometric': 'Fingerprint or face',
+  'more.biometricUnavailable': 'unavailable',
   'more.version': 'Version',
   'more.built': 'Built on {date}',
   'more.storage': 'Storage',
@@ -1079,9 +1081,8 @@ export const en: Dictionary = {
   'pin.left.other': '{n} attempts left before a pause.',
   'pin.lockTitle': 'Enter PIN',
   'pin.forgot': 'Forgot your PIN?',
-  'pin.forgotTitle': 'Forgot your PIN?',
   'pin.forgotText':
-    'A PIN cannot be recovered. The only way out is to erase all app data on this phone and start again. If there is an export file, on your phone or on the other one, the data comes back from it. Without a file it is gone for good.',
+    'Right now this phone cannot confirm that it is yours: the screen lock is probably off. Turn it on in the phone settings and come back here: then the PIN can be removed and the data stays. The last resort is to erase all app data on this phone and start again. If there is an export file, on your phone or on the other one, the data comes back from it. Without a file it is gone for good.',
   'pin.erase': 'Erase data',
   'pin.eraseTitle': 'Erase all data on this phone?',
   'pin.eraseText':
@@ -1100,12 +1101,71 @@ export const en: Dictionary = {
   'pin.remove': 'Turn PIN off',
   'pin.enable': 'Turn PIN on',
   'pin.warning':
-    'A PIN does not encrypt the data and cannot be recovered. If you forget it, the data on this phone has to be erased and restored from an export file. The PIN works on this phone only: on the other phone it is turned on separately.',
+    'A PIN does not encrypt the data and works on this phone only: on the other phone it is turned on separately. A forgotten PIN is removed without losing data: it is enough to confirm that the phone is yours, with a fingerprint, your face or the screen code. So a PIN will not stop someone who knows the screen code of this phone.',
+  'pin.warningNoPhone':
+    'A PIN does not encrypt the data and works on this phone only: on the other phone it is turned on separately. Right now this phone cannot confirm its owner for the app (the screen lock is probably off), so a forgotten PIN would mean erasing the data on this phone and restoring it from an export file.',
+  'pin.forgetLink': 'I do not remember the PIN',
   'pin.enterCurrent': 'Enter the current PIN',
   'pin.enterNew': 'New PIN',
   'pin.repeat': 'Repeat the PIN',
   'pin.mismatch': 'The PINs did not match. Enter the new PIN again.',
   'pin.lengthHint': 'From {min} to {max} digits.',
+
+  // Fingerprint login
+  'biometric.about':
+    'The app opens the same way you unlock your phone: with a fingerprint, your face or the screen code. It asks at launch and when you come back to the app after more than {seconds} seconds.',
+  'biometric.enable': 'Turn fingerprint login on',
+  'biometric.on': 'Fingerprint login is on',
+  'biometric.disable': 'Turn fingerprint login off',
+  'biometric.disableTitle': 'Turn fingerprint login off?',
+  'biometric.disableText': 'The app will stop asking for a fingerprint, your face or the screen code. If a PIN is on, it stays.',
+  'biometric.disableConfirm': 'Turn off',
+  'biometric.done.enabled': 'Fingerprint login is on.',
+  'biometric.done.disabled': 'Fingerprint login is off.',
+  'biometric.note':
+    'Your fingerprint or face is checked by the phone itself: the app never sees or stores it. The login works on this phone only: on the other phone it is turned on separately. It does not encrypt the data.',
+  'biometric.limits':
+    'Fingerprint login works while the screen lock is on in the phone settings: without it the phone has nothing to check with, and the app does not ask for this check. If the phone loses the key, a new one is created on the login screen: “Cannot get in?”. The data stays in place. It would have to be erased only if the phone stopped confirming the login altogether.',
+  'biometric.unavailableNote':
+    'Right now this phone does not let the app check a fingerprint or face. Most often the reason is that the screen lock is off on the phone. Turn it on in the phone settings and come back here.',
+  'biometric.brokenNote':
+    'Fingerprint login is on, but right now the phone cannot check it: the screen lock is probably off. Until that changes, the app does not ask for this check.',
+  'biometric.checkTitle': 'Confirm it is you',
+  'biometric.checkText': 'The phone will ask for a fingerprint, your face or the screen code.',
+  'biometric.checkAction': 'Confirm',
+  'biometric.createTitle': 'Step 1 of 2: a key in the phone',
+  'biometric.createText':
+    'The phone will ask for a fingerprint, your face or the screen code and create a key for the app. The key stays in the phone. The phone may call it a passkey.',
+  'biometric.createAction': 'Continue',
+  'biometric.trialTitle': 'Step 2 of 2: trial login',
+  'biometric.trialText': 'The key is created. Confirm once more: this is how the app checks that the phone accepts it.',
+  'biometric.trialAction': 'Trial login',
+  'biometric.unsupported': 'This phone or browser cannot confirm the owner for the app.',
+  'biometric.createFailed':
+    'The phone did not create a key. Check that the screen lock is on. On an iPhone this may also need iCloud Keychain. Then try again.',
+  'biometric.failed': 'The phone did not confirm. Try again.',
+  'biometric.newKey': 'Create a new key',
+  'biometric.lockTitle': 'Confirm the login',
+  'biometric.unlock': 'Fingerprint or face',
+  'biometric.refused': 'The phone did not confirm the login. Try again.',
+  'lock.help': 'Cannot get in?',
+  'lock.helpPin':
+    'Confirm that the phone is yours: with a fingerprint, your face or the screen code, the same way you unlock the phone. After that the PIN can be removed. The data stays in place.',
+  'lock.helpBiometric':
+    'If the phone does not accept your fingerprint or face, confirm again that the phone is yours: the screen code works too. The phone will create a new key for the app. The data stays in place.',
+  'lock.helpBoth':
+    'Do not remember the PIN, or the phone does not accept your fingerprint? Confirm again that the phone is yours: with a fingerprint, your face or the screen code. After that the PIN can be removed. The data stays in place.',
+  'lock.confirmByPhone': 'Confirm with the phone',
+  'lock.eraseLink': 'Erase the data and start again',
+  'lock.eraseInfo':
+    'Erasing is worth it only when confirming with the phone does not work. All app data on this phone will be gone, and the app starts again. If there is an export file, on your phone or on the other one, the data comes back from it. Without a file it is gone for good.',
+  'lock.noCheckText':
+    'Right now the phone cannot check a fingerprint or face: the screen lock is probably off. So fingerprint login is not working for now.',
+  'lock.enter': 'Open',
+  'lock.recoveredTitle': 'The phone confirmed you',
+  'lock.recoveredText':
+    'Now the PIN can be removed: the app opens and the data stays in place. A new PIN, if you want one, is turned on in “More → PIN”.',
+  'lock.recoveredAction': 'Remove the PIN and open',
 
   // File password
   'exchange.password': 'File password',

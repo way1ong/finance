@@ -858,6 +858,8 @@ export const hu: Dictionary = {
   'more.members': 'Szereplők',
   'more.currencies': 'Pénznemek és árfolyamok',
   'more.pin': 'PIN',
+  'more.biometric': 'Ujjlenyomat vagy arc',
+  'more.biometricUnavailable': 'nem érhető el',
   'more.version': 'Verzió',
   'more.built': 'Készült: {date}',
   'more.storage': 'Tárhely',
@@ -1078,9 +1080,8 @@ export const hu: Dictionary = {
   'pin.left.other': 'Még {n} próbálkozás a szünetig.',
   'pin.lockTitle': 'Írja be a PIN-kódot',
   'pin.forgot': 'Elfelejtette a PIN-kódot?',
-  'pin.forgotTitle': 'Elfelejtette a PIN-kódot?',
   'pin.forgotText':
-    'A PIN-kód nem állítható vissza. Az egyetlen megoldás: törölni az alkalmazás összes adatát ezen a telefonon, és újrakezdeni. Ha van exportfájl – Önnél vagy a másik telefonon –, az adatok abból visszatérnek. Fájl nélkül végleg elvesznek.',
+    'Ez a telefon most nem tudja megerősíteni, hogy az Öné: valószínűleg ki van kapcsolva rajta a képernyőzár. Kapcsolja be a telefon beállításaiban, majd térjen vissza ide: akkor a PIN-kód eltávolítható, és az adatok megmaradnak. A végső megoldás: törölni az alkalmazás összes adatát ezen a telefonon, és újrakezdeni. Ha van exportfájl – Önnél vagy a másik telefonon –, az adatok abból visszatérnek. Fájl nélkül végleg elvesznek.',
   'pin.erase': 'Adatok törlése',
   'pin.eraseTitle': 'Törli az összes adatot ezen a telefonon?',
   'pin.eraseText':
@@ -1099,12 +1100,72 @@ export const hu: Dictionary = {
   'pin.remove': 'PIN-kód kikapcsolása',
   'pin.enable': 'PIN-kód bekapcsolása',
   'pin.warning':
-    'A PIN-kód nem titkosítja az adatokat, és nem állítható vissza. Ha elfelejti, az adatokat ezen a telefonon törölni kell, majd exportfájlból visszaállítani. A PIN-kód csak ezen a telefonon érvényes: a másikon külön kell bekapcsolni.',
+    'A PIN-kód nem titkosítja az adatokat, és csak ezen a telefonon érvényes: a másikon külön kell bekapcsolni. Az elfelejtett PIN-kód adatvesztés nélkül eltávolítható: elég megerősíteni, hogy a telefon az Öné – ujjlenyomattal, arccal vagy a képernyőzár kódjával. Ezért a PIN-kód nem állítja meg azt, aki ismeri ennek a telefonnak a képernyőzárkódját.',
+  'pin.warningNoPhone':
+    'A PIN-kód nem titkosítja az adatokat, és csak ezen a telefonon érvényes: a másikon külön kell bekapcsolni. Ez a telefon most nem tudja megerősíteni a tulajdonost az alkalmazás számára (valószínűleg ki van kapcsolva a képernyőzár), ezért az elfelejtett PIN-kód azt jelentené, hogy az adatokat ezen a telefonon törölni kell, majd exportfájlból visszaállítani.',
+  'pin.forgetLink': 'Nem emlékszem a PIN-kódra',
   'pin.enterCurrent': 'Írja be a jelenlegi PIN-kódot',
   'pin.enterNew': 'Új PIN-kód',
   'pin.repeat': 'Ismételje meg a PIN-kódot',
   'pin.mismatch': 'A két PIN-kód nem egyezik. Írja be újra az új PIN-kódot.',
   'pin.lengthHint': '{min}–{max} számjegy.',
+
+  // Ujjlenyomatos belépés
+  'biometric.about':
+    'Az alkalmazás ugyanúgy nyílik meg, ahogyan Ön a telefonját feloldja: ujjlenyomattal, arccal vagy a képernyőzár kódjával. Indításkor kéri, és akkor is, ha több mint {seconds} másodperc után tér vissza az alkalmazásba.',
+  'biometric.enable': 'Ujjlenyomatos belépés bekapcsolása',
+  'biometric.on': 'Az ujjlenyomatos belépés be van kapcsolva',
+  'biometric.disable': 'Ujjlenyomatos belépés kikapcsolása',
+  'biometric.disableTitle': 'Kikapcsolja az ujjlenyomatos belépést?',
+  'biometric.disableText':
+    'Az alkalmazás többé nem kér ujjlenyomatot, arcot vagy képernyőzárkódot. Ha a PIN-kód be van kapcsolva, az megmarad.',
+  'biometric.disableConfirm': 'Kikapcsolás',
+  'biometric.done.enabled': 'Az ujjlenyomatos belépés bekapcsolva.',
+  'biometric.done.disabled': 'Az ujjlenyomatos belépés kikapcsolva.',
+  'biometric.note':
+    'Az ujjlenyomatot vagy az arcot maga a telefon ellenőrzi: az alkalmazás nem látja és nem tárolja. A belépés csak ezen a telefonon érvényes: a másikon külön kell bekapcsolni. Az adatokat nem titkosítja.',
+  'biometric.limits':
+    'Az ujjlenyomatos belépés addig működik, amíg a telefonon be van kapcsolva a képernyőzár: enélkül a telefonnak nincs mivel ellenőriznie, és az alkalmazás ezt az ellenőrzést nem kéri. Ha a telefon elveszíti a kulcsot, a belépési képernyőn új hozható létre: „Nem tud belépni?”. Az adatok közben megmaradnak. Törölni csak akkor kellene őket, ha a telefon egyáltalán nem erősítené meg többé a belépést.',
+  'biometric.unavailableNote':
+    'Ez a telefon most nem engedi, hogy az alkalmazás ujjlenyomatot vagy arcot ellenőrizzen. Ennek leggyakoribb oka, hogy a telefonon ki van kapcsolva a képernyőzár. Kapcsolja be a telefon beállításaiban, majd térjen vissza ide.',
+  'biometric.brokenNote':
+    'Az ujjlenyomatos belépés be van kapcsolva, de a telefon most nem tudja ellenőrizni: valószínűleg ki van kapcsolva a képernyőzár. Amíg ez így van, az alkalmazás ezt az ellenőrzést nem kéri.',
+  'biometric.checkTitle': 'Erősítse meg, hogy Ön az',
+  'biometric.checkText': 'A telefon ujjlenyomatot, arcot vagy képernyőzárkódot kér.',
+  'biometric.checkAction': 'Megerősítés',
+  'biometric.createTitle': '1. lépés a 2-ből: kulcs a telefonban',
+  'biometric.createText':
+    'A telefon ujjlenyomatot, arcot vagy képernyőzárkódot kér, és kulcsot hoz létre az alkalmazásnak. A kulcs a telefonban marad. A telefon ezt azonosítókulcsnak, jelkulcsnak vagy passkey-nek nevezheti.',
+  'biometric.createAction': 'Folytatás',
+  'biometric.trialTitle': '2. lépés a 2-ből: próbabelépés',
+  'biometric.trialText': 'A kulcs elkészült. Erősítse meg még egyszer: az alkalmazás így ellenőrzi, hogy a telefon elfogadja.',
+  'biometric.trialAction': 'Próbabelépés',
+  'biometric.unsupported': 'Ez a telefon vagy böngésző nem tudja megerősíteni a tulajdonost az alkalmazás számára.',
+  'biometric.createFailed':
+    'A telefon nem hozott létre kulcsot. Ellenőrizze, hogy be van-e kapcsolva a képernyőzár. iPhone-on ehhez az iCloud-kulcskarikára is szükség lehet. Utána próbálja újra.',
+  'biometric.failed': 'A telefon nem erősítette meg. Próbálja újra.',
+  'biometric.newKey': 'Új kulcs létrehozása',
+  'biometric.lockTitle': 'Erősítse meg a belépést',
+  'biometric.unlock': 'Ujjlenyomat vagy arc',
+  'biometric.refused': 'A telefon nem erősítette meg a belépést. Próbálja újra.',
+  'lock.help': 'Nem tud belépni?',
+  'lock.helpPin':
+    'Erősítse meg, hogy a telefon az Öné: ujjlenyomattal, arccal vagy a képernyőzár kódjával, ugyanúgy, ahogyan a telefont feloldja. Ezután a PIN-kód eltávolítható. Az adatok a helyükön maradnak.',
+  'lock.helpBiometric':
+    'Ha a telefon nem fogadja el az ujjlenyomatát vagy az arcát, erősítse meg újra, hogy a telefon az Öné: a képernyőzár kódja is megfelel. A telefon új kulcsot hoz létre az alkalmazásnak. Az adatok a helyükön maradnak.',
+  'lock.helpBoth':
+    'Nem emlékszik a PIN-kódra, vagy a telefon nem fogadja el az ujjlenyomatát? Erősítse meg újra, hogy a telefon az Öné: ujjlenyomattal, arccal vagy a képernyőzár kódjával. Ezután a PIN-kód eltávolítható. Az adatok a helyükön maradnak.',
+  'lock.confirmByPhone': 'Megerősítés a telefonnal',
+  'lock.eraseLink': 'Adatok törlése és újrakezdés',
+  'lock.eraseInfo':
+    'A törlésnek csak akkor van értelme, ha a telefonnal való megerősítés nem sikerül. Az alkalmazás összes adata eltűnik erről a telefonról, és az alkalmazás elölről indul. Ha van exportfájl – Önnél vagy a másik telefonon –, az adatok abból visszatérnek. Fájl nélkül végleg elvesznek.',
+  'lock.noCheckText':
+    'A telefon most nem tud ujjlenyomatot vagy arcot ellenőrizni: valószínűleg ki van kapcsolva rajta a képernyőzár. Ezért az ujjlenyomatos belépés most nem működik.',
+  'lock.enter': 'Belépés',
+  'lock.recoveredTitle': 'A telefon megerősítette Önt',
+  'lock.recoveredText':
+    'Most a PIN-kód eltávolítható: az alkalmazás megnyílik, az adatok a helyükön maradnak. Új PIN-kódot, ha szeretne, a „Továbbiak → PIN” alatt kapcsolhat be.',
+  'lock.recoveredAction': 'PIN-kód eltávolítása és belépés',
 
   // A fájl jelszava
   'exchange.password': 'A fájl jelszava',
