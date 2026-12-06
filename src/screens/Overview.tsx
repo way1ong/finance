@@ -1,14 +1,15 @@
 import { useMemo } from 'react'
+import { useAdvice } from '../app/advice'
 import { useData } from '../app/data'
 import { useI18n } from '../app/i18n'
-import { useForecast, useMoneyNow, usePlan } from '../app/plan'
-import { useFormat, useLedger, useLocal } from '../app/queries'
+import { useMoneyNow, usePlan } from '../app/plan'
+import { useFormat, useLedger } from '../app/queries'
 import { navigate, withQuery } from '../app/router'
 import { useToday } from '../app/today'
 import { useViewMonth } from '../app/viewMonth'
+import { AdviceCard } from '../components/AdviceCard'
 import { Avatar } from '../components/Avatar'
 import { Fab } from '../components/Fab'
-import { ForecastCallout } from '../components/ForecastCallout'
 import { GoalRows } from '../components/GoalRows'
 import { Icon } from '../components/Icon'
 import { MonthNav } from '../components/MonthNav'
@@ -16,15 +17,13 @@ import { OccurrenceList } from '../components/OccurrenceList'
 import { Page, Section } from '../components/Page'
 import { TxRow } from '../components/TxRow'
 import { UNRECORDED_CATEGORY_ID, UNRECORDED_EMOJI, isUnrecorded, lastCheck } from '../lib/balance'
-import { clampDate, diffDays, isoOf } from '../lib/date'
+import { clampDate } from '../lib/date'
 import { shortDayLabel } from '../lib/format'
 import { goalAttention, goalsToSave } from '../lib/goals'
 import { sortMembers } from '../lib/members'
 import { nextIncome, upcoming } from '../lib/plan'
 import { inRange, totals, totalsByCategory, totalsByMember } from '../lib/transactions'
 
-/** Через скільки днів без експорту Огляд нагадує про копію. */
-const BACKUP_REMINDER_DAYS = 14
 const TOP_TYPES = 6
 const RECENT = 5
 /** Скільки найближчих платежів видно на Огляді; решта — у Плані. */
@@ -39,9 +38,7 @@ export function Overview() {
   const ledger = useLedger()
   const plan = usePlan()
   const money = useMoneyNow()
-  const forecast = useForecast()
-  const lastExportAt = useLocal<string>('lastExportAt')
-  const firstRunAt = useLocal<string>('firstRunAt')
+  const advice = useAdvice()
 
   const view = useMemo(() => {
     if (!ledger) return null
@@ -79,7 +76,7 @@ export function Overview() {
     }
   }, [plan, today, isCurrent, monthStarts])
 
-  if (!ledger || !view || !planView || !money || lastExportAt === undefined || firstRunAt === undefined) {
+  if (!ledger || !view || !planView || !money || !advice) {
     return <Page header={<MonthNav />}>{null}</Page>
   }
 
@@ -91,9 +88,6 @@ export function Overview() {
   const reserveTiles = Number(fund > 0) + Number(setAside > 0) + Number(goalsSaved > 0)
   // Новий запис із відкритого минулого чи майбутнього місяця отримує дату з цього місяця.
   const newDate = clampDate(today, range.from, range.to)
-  const backupFrom = lastExportAt ?? firstRunAt
-  const backupDue =
-    ledger.transactions.length > 0 && backupFrom !== null && diffDays(isoOf(new Date(backupFrom)), today) > BACKUP_REMINDER_DAYS
   const openingMissing = household.openingDate === null && household.openingBalance === 0
   const maxType = byType[0]?.amount ?? 0
 
@@ -158,45 +152,21 @@ export function Overview() {
         )}
       </div>
 
-      {reserve.kind === 'breached' && (
-        <div className="card callout callout-danger" role="status">
-          <span className="callout-icon">
-            <Icon name="warning" />
-          </span>
-          <div className="callout-main">
-            <strong>{t('overview.reserveBreachedTitle')}</strong>
-            <p>{t('overview.reserveBreachedText', { amount: fmt.money(reserve.shortfall) })}</p>
+      {/* Що варто знати просто зараз: резервний фонд, прогноз, ліміти, копія. Повний список — у вкладці «Аналіз». */}
+      {advice.overview.length > 0 && (
+        <section className="section">
+          <div className="section-title-row">
+            <h2 className="section-title">{t('overview.advice')}</h2>
+            <button type="button" className="link" onClick={() => navigate('analysis/advice')}>
+              {t('overview.allAdvice')}
+            </button>
           </div>
-        </div>
-      )}
-
-      {reserve.kind === 'setAsideShort' && (
-        <div className="card callout" role="status">
-          <span className="callout-icon">
-            <Icon name="warning" />
-          </span>
-          <div className="callout-main">
-            <strong>{t('overview.setAsideShortTitle')}</strong>
-            <p>{t('overview.setAsideShortText', { amount: fmt.money(reserve.shortfall) })}</p>
+          <div className="advice-list">
+            {advice.overview.map((item) => (
+              <AdviceCard key={item.id} advice={item} compact />
+            ))}
           </div>
-        </div>
-      )}
-
-      {forecast && <ForecastCallout result={forecast} link />}
-
-      {backupDue && (
-        <div className="card callout">
-          <span className="callout-icon">
-            <Icon name="warning" />
-          </span>
-          <div className="callout-main">
-            <strong>{t('overview.backupTitle')}</strong>
-            <p>{lastExportAt ? t('overview.backupText') : t('overview.backupNever')}</p>
-          </div>
-          <button type="button" className="button button-small" onClick={() => navigate('more/exchange')}>
-            {t('overview.backupAction')}
-          </button>
-        </div>
+        </section>
       )}
 
       {openingMissing && (

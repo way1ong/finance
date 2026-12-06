@@ -4,6 +4,7 @@ import {
   currencySymbol,
   decimalsOf,
   formatMoney,
+  formatMoneyCompact,
   isValidRate,
   minorToDecimalString,
   normalizeRate,
@@ -90,6 +91,18 @@ describe('formatMoney', () => {
     expect(decimalsOf('HUF')).toBe(0)
     expect(decimalsOf('EUR')).toBe(2)
     expect(decimalsOf('XXX')).toBe(2)
+  })
+
+  it('коротка сума для осі графіка: без валюти, з тисячами й мільйонами', () => {
+    expect(nbsp(formatMoneyCompact(800_000, 'HUF', 'uk-UA'))).toBe('800 тис.')
+    expect(nbsp(formatMoneyCompact(1_250_000, 'HUF', 'uk-UA'))).toBe('1,25 млн')
+    expect(formatMoneyCompact(1_250_000, 'HUF', 'en-US')).toBe('1.25M')
+    expect(formatMoneyCompact(250_000, 'HUF', 'en-US')).toBe('250K')
+    // Євро зберігаються в центах: 2 500,00 € — це «2,5 тис.».
+    expect(nbsp(formatMoneyCompact(250_000, 'EUR', 'uk-UA'))).toBe('2,5 тис.')
+    expect(formatMoneyCompact(0, 'HUF', 'uk-UA')).toBe('0')
+    expect(formatMoneyCompact(-0, 'HUF', 'uk-UA')).toBe('0')
+    expect(nbsp(formatMoneyCompact(-500_000, 'HUF', 'en-US'))).toBe('-500K')
   })
 
   it('дає позначку валюти окремо від суми', () => {

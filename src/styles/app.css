@@ -2496,3 +2496,640 @@ html.has-wallpaper .dialog .form-fields:not(.in-card) {
   width: 100%;
   margin-top: 10px;
 }
+
+/* ---------- Аналіз ---------- */
+
+/*
+ * Кольори рядів графіка. Порядок сталий: ряд тримає свій колір у будь-якому періоді й перегляді.
+ * Обидві палітри перевірені на розрізнюваність сусідніх кольорів, зокрема для людей з порушенням
+ * сприйняття кольору; назва ряду завжди підписана поруч, тож колір ніколи не єдина ознака.
+ */
+:root {
+  --series-0: #257de0;
+  --series-1: #f47230;
+  --series-2: #00b894;
+  --series-3: #f2a600;
+  --series-4: #ee7fac;
+  --series-5: #008a17;
+  --series-6: #6a4ce2;
+  --series-7: #ec4647;
+  --series-other: #c3c7cf;
+  --series-shared: #7b8494;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --series-0: #338ced;
+    --series-1: #e76624;
+    --series-2: #00a888;
+    --series-3: #d28e05;
+    --series-4: #e24d8b;
+    --series-5: #0aac23;
+    --series-6: #9887ef;
+    --series-7: #eb6263;
+    --series-other: #4a4f58;
+    --series-shared: #9aa1ad;
+  }
+}
+
+.paint-slot-0 {
+  --paint: var(--series-0);
+}
+
+.paint-slot-1 {
+  --paint: var(--series-1);
+}
+
+.paint-slot-2 {
+  --paint: var(--series-2);
+}
+
+.paint-slot-3 {
+  --paint: var(--series-3);
+}
+
+.paint-slot-4 {
+  --paint: var(--series-4);
+}
+
+.paint-slot-5 {
+  --paint: var(--series-5);
+}
+
+.paint-slot-6 {
+  --paint: var(--series-6);
+}
+
+.paint-slot-7 {
+  --paint: var(--series-7);
+}
+
+.paint-other {
+  --paint: var(--series-other);
+}
+
+.paint-shared {
+  --paint: var(--series-shared);
+}
+
+.paint-accent {
+  --paint: var(--accent);
+}
+
+.paint-unrecorded {
+  --paint: var(--muted);
+}
+
+/* Власний колір персонажа приходить змінною з його запису. */
+.paint-own {
+  --paint: var(--paint-own);
+}
+
+@media (prefers-color-scheme: dark) {
+  @supports (color: color-mix(in srgb, red, blue)) {
+    /* Кольори персонажів підібрані для світлого тла: на темному вони світлішають. */
+    .paint-own {
+      --paint: color-mix(in srgb, var(--paint-own) 68%, #ffffff);
+    }
+  }
+}
+
+.analysis-period {
+  margin-top: 10px;
+}
+
+/* На найвужчих екранах чотири періоди мають уміститися в один рядок. */
+@media (max-width: 359px) {
+  .analysis-period .segmented button {
+    padding-inline: 2px;
+    font-size: 0.82rem;
+  }
+
+  .change-cell {
+    padding-inline: 6px;
+  }
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.scope-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+html.has-wallpaper .scope-label {
+  padding: 2px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* Вибране для окремого перегляду: хрестик прибирає вибір. */
+.scope-chip {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.segmented-compact {
+  padding: 2px;
+  border-radius: 10px;
+}
+
+.segmented-compact button {
+  flex: none;
+  min-height: 30px;
+  padding: 2px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.chart-card {
+  padding: 12px 12px 14px;
+}
+
+.chart-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Стовпці гортаються вбік, а підписи осі стоять на місці. */
+.chart-frame {
+  display: flex;
+  align-items: flex-start;
+}
+
+.chart-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.chart-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.chart-canvas {
+  position: relative;
+  height: 216px;
+}
+
+.chart-svg {
+  display: block;
+}
+
+.chart-axis {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 216px;
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.chart-axis span {
+  position: absolute;
+  left: 6px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+/* Вибраний місяць: смуга на всю висоту графіка. */
+.chart-band {
+  fill: var(--accent-soft);
+}
+
+/* Незареєстровані транзакції заштриховані: це єдиний ряд, якого ніхто не вносив. */
+.chart-svg .paint:not(.paint-unrecorded) {
+  fill: var(--paint);
+}
+
+.hatch-ground {
+  fill: var(--line);
+}
+
+.hatch-ink {
+  fill: var(--muted);
+}
+
+/* Неповний місяць: його сума ще не остаточна. */
+.chart-partial {
+  opacity: 0.4;
+}
+
+.sign-pos {
+  fill: var(--positive);
+}
+
+.sign-neg {
+  fill: var(--danger);
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--paint);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chart-dot {
+  fill: var(--paint);
+}
+
+.chart-marker {
+  fill: var(--paint);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.chart-trend,
+.chart-average {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.chart-trend {
+  stroke-dasharray: 6 4;
+}
+
+.chart-average {
+  stroke-dasharray: 1 4;
+  opacity: 0.8;
+}
+
+/* У порівнянні рядів кожен має лінію тренду свого кольору. */
+.chart-trend.own,
+.chart-average.own {
+  stroke: var(--paint);
+}
+
+.chart-level {
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.chart-month {
+  fill: var(--muted);
+  font-size: 10px;
+}
+
+.chart-month.selected {
+  fill: var(--text);
+  font-weight: 700;
+}
+
+.chart-year {
+  font-size: 9px;
+  font-weight: 400;
+}
+
+/* Прозора кнопка на всю смугу місяця: у вузький стовпець пальцем не влучити. */
+.chart-hit {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.chart-hit:focus-visible {
+  outline-offset: -2px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--paint);
+}
+
+.swatch.paint-unrecorded,
+.segment.paint-unrecorded {
+  background: repeating-linear-gradient(45deg, var(--muted) 0 2px, var(--line) 2px 5px);
+}
+
+.chart-toggles {
+  margin-top: 12px;
+}
+
+.chip-toggle {
+  min-height: 34px;
+  font-size: 0.85rem;
+}
+
+/* Зразок лінії на перемикачі: він же підписує її на графіку. */
+.sample {
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+}
+
+.sample-average {
+  border-top-style: dotted;
+}
+
+.sample-unrecorded {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 3px;
+  background: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 5px);
+}
+
+/* Рівень резервного фонду на графіку — дрібний пунктир; зразок у підписі такий самий. */
+.sample-level {
+  border-top-style: dotted;
+  border-top-color: var(--warning);
+}
+
+.chart-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 0.82rem;
+}
+
+.chart-caption {
+  margin: 12px 0 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.chart-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.month-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 2px;
+}
+
+.month-stepper .icon-button {
+  margin: 0 -8px;
+}
+
+.table-note {
+  margin: 0;
+  padding: 0 14px 4px;
+  text-align: center;
+}
+
+.structure {
+  padding: 8px 14px 2px;
+}
+
+.structure-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Структура місяця: одна смуга, поділена на частини; між частинами — проміжок кольору тла. */
+.segment-bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+}
+
+.segment {
+  display: flex;
+  flex-basis: 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 3px;
+  background: var(--paint);
+  overflow: hidden;
+}
+
+.segment:first-child {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.segment:last-child {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.segment-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+/* На жовтому й на світло-сірому білого не прочитати. */
+.paint-slot-3 .segment-label {
+  color: #111827;
+}
+
+.paint-other .segment-label {
+  color: var(--text);
+}
+
+.paint-unrecorded .segment-label {
+  display: none;
+}
+
+.table-window {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.change-row {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  box-shadow: inset 0 1px 0 var(--line);
+}
+
+button.change-row {
+  cursor: pointer;
+}
+
+button.change-row:active {
+  background: var(--accent-soft);
+}
+
+.change-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.change-emoji {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.change-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-total .change-name {
+  font-weight: 700;
+}
+
+.change-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Три порівняння в ряд: до попереднього місяця, до середнього, до торік. */
+/* Три порівняння в рядок. Число не рветься посередині: якщо на вузькому екрані три клітинки
+   не вміщаються, остання переходить на новий рядок. */
+.change-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.change-cell {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--line);
+  white-space: nowrap;
+}
+
+.change-cell small {
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.change-cell b {
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-cell > span {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* ---------- Поради ---------- */
+
+.advice-list {
+  display: grid;
+  gap: 8px;
+}
+
+.advice-list > .callout {
+  margin-top: 0;
+}
+
+.advice-critical {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+
+.advice-critical .callout-icon {
+  color: var(--danger);
+}
+
+.advice-info .callout-icon {
+  color: var(--accent);
+}
+
+/* Рівень поради словом: колір і значок — не єдина ознака. */
+.advice-level {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.advice-critical .advice-level {
+  color: var(--danger);
+}
+
+.advice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

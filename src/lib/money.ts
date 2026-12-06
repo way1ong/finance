@@ -102,6 +102,18 @@ export function formatMoney(minor: number, currency: string, locale: string, sig
   return fmt.format(value)
 }
 
+const compact = new Map<string, Intl.NumberFormat>()
+
+/**
+ * Сума коротко, без позначки валюти: «1,25 млн», «800 тис.», `1.2M`. Для поділок осі графіка,
+ * де повна сума не вміщається; сама валюта підписана поруч.
+ */
+export function formatMoneyCompact(minor: number, currency: string, locale: string): string {
+  let fmt = compact.get(locale)
+  if (!fmt) compact.set(locale, (fmt = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 })))
+  return fmt.format(minor === 0 ? 0 : minor / 10 ** decimalsOf(currency))
+}
+
 const symbols = new Map<string, string>()
 
 /** Позначка валюти, якою її пише `formatMoney`: `Ft`, `€`. Для невідомого коду — сам код. */

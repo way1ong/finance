@@ -248,6 +248,36 @@ export function goalsToSave(states: readonly GoalState[]): GoalState[] {
   return states.filter((state) => !state.closed && state.toSaveNow > 0)
 }
 
+/** Наскільки збір відстав за минулий бюджетний місяць. */
+export interface GoalLag {
+  /** Зібрано за минулий місяць: на скільки зменшилось «лишилось зібрати»; від'ємне, якщо зі збору забрали. */
+  collected: number
+  /** Мінімум, який треба було відкласти того місяця. */
+  minimum: number
+}
+
+/**
+ * Чи за минулий бюджетний місяць у збір відкладено менше за мінімум того місяця.
+ * Збір, створений уже в минулому місяці чи пізніше, не відстає: цілого місяця на внесок він іще не мав.
+ * `null` — збір не відстав, закритий або його дата вже минула (про це каже `late`).
+ */
+export function goalLag(goal: Goal, index: GoalIndex, monthStarts: readonly MonthStartRule[], today: IsoDate): GoalLag | null {
+  if (goal.closedDate !== null || goal.targetDate < today) return null
+  const current = budgetMonthOf(today, monthStarts)
+  const previous = addMonths(current, -1)
+  const from = budgetMonthRange(previous, monthStarts).from
+  // День створення береться за UTC: на межі місяця він може відрізнятися від дня на телефоні на одну добу.
+  if (goal.createdAt.slice(0, 10) >= from) return null
+  const moves = goalMoves(goal.id, index)
+  const before = toCollectOf(goal, totalsOf(moves, from))
+  if (before <= 0) return null
+  const after = toCollectOf(goal, totalsOf(moves, budgetMonthRange(current, monthStarts).from))
+  const monthsLeft = diffMonths(previous, budgetMonthOf(goal.targetDate, monthStarts)) + 1
+  const minimum = Math.ceil(before / monthsLeft)
+  const collected = before - after
+  return collected < minimum ? { collected, minimum } : null
+}
+
 /* ---------- План, календар і прогноз ---------- */
 
 /**

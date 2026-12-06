@@ -8,6 +8,7 @@ import { ViewMonthProvider } from './app/viewMonth'
 import { TabBar } from './components/TabBar'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WallpaperLayer } from './components/Wallpaper'
+import { analysisScreen } from './screens/Analysis'
 import { BalanceCheckScreen } from './screens/BalanceCheck'
 import { CurrenciesScreen, CurrencyScreen } from './screens/Currencies'
 import { ExchangeScreen } from './screens/Exchange'
@@ -19,7 +20,6 @@ import { MemberFormScreen, MembersScreen } from './screens/Members'
 import { More } from './screens/More'
 import { Onboarding } from './screens/Onboarding'
 import { Overview } from './screens/Overview'
-import { Placeholder } from './screens/Placeholder'
 import { planScreen } from './screens/Plan'
 import { RecordForm } from './screens/RecordForm'
 import { Records } from './screens/Records'
@@ -88,7 +88,7 @@ function Shell() {
       screen = planScreen(route)
       break
     case 'analysis':
-      screen = <Placeholder title="tab.analysis" text="analysis.soon" stage={4} />
+      screen = analysisScreen(route)
       break
     case 'more':
       screen = moreScreen(route)

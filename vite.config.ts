@@ -48,7 +48,7 @@ export default defineConfig({
     target: ['es2022', 'safari16'],
     sourcemap: false,
     // Один файл застосунку: він усе одно весь передкешовується для роботи без мережі.
-    chunkSizeWarningLimit: 800,
+    chunkSizeWarningLimit: 1000,
   },
   plugins: [
     react(),

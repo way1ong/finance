@@ -3,11 +3,13 @@ interface SegmentedProps<T extends string> {
   options: { value: T; label: string }[]
   onChange: (value: T) => void
   label: string
+  /** Менший перемикач для тісних місць: над графіком, у заголовку таблиці. */
+  compact?: boolean
 }
 
-export function Segmented<T extends string>({ value, options, onChange, label }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ value, options, onChange, label, compact }: SegmentedProps<T>) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
+    <div className={`segmented${compact ? ' segmented-compact' : ''}`} role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}

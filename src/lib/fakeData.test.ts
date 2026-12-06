@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { balanceOn, unrecorded } from './balance'
+import { buildAdvice } from './advice'
+import { analysisMonths, buildBalanceView, buildFlowView, buildNetView, UNRECORDED_KEY } from './analysis'
+import { balanceOn, unrecorded, unrecordedEntries } from './balance'
 import { budgetLines } from './budgets'
 import { buildExport, parseExport, serializeExport } from './exchange'
 import { generateFakeData } from './fakeData'
@@ -7,6 +9,8 @@ import { forecast } from './forecast'
 import { buildGoalIndex, goalStates, goalsSaved } from './goals'
 import { RHYTHMS, budgetId, occurrenceId } from './model'
 import { addMonths, budgetMonthOf, budgetMonthRange } from './month'
+import { formatPercent } from './percent'
+import { dataStart } from './periods'
 import { buildPlanIndex, monthOccurrences, needsAttention, nextIncome, type PlanContext } from './plan'
 import { toBaseAmount } from './rates'
 import { reserveFor, reserveState } from './reserve'
@@ -339,5 +343,250 @@ describe('вигадані збори', () => {
     expect(result.months.map((row) => row.goalPurchases)).toEqual([0, 0, 0, 0, 0, 0, 800_000, 0, 0, 0, 0, 0])
     expect(result.months.slice(0, 8).map((row) => row.goalsSaved)).toEqual([320_000, 400_000, 480_000, 560_000, 640_000, 720_000, 0, 0])
     for (const row of result.months) expect(row.free).toBe(row.endBalance - row.reserve - row.setAside - row.goalsSaved)
+  })
+})
+
+describe('вигадані дані в аналізі: ручний розрахунок за 14 місяців', () => {
+  const { tables } = data
+  const household = tables.household[0]!
+  const rules = household.monthStarts
+  const entries = [...tables.transactions, ...unrecordedEntries(household, tables.transactions, tables.balanceChecks)]
+  const months = analysisMonths(dataStart(household, tables.transactions), today, rules)
+  const base = { scope: null, unrecorded: true, period: 'all' as const, unit: 'money' as const, window: 3 as const }
+  const view = buildFlowView(entries, tables.categories, months, rules, { ...base, kind: 'expense', breakdown: 'category' })
+
+  /** Витрати місяця руками: записи з датою цього місяця плюс нестача зі звірок того ж місяця. */
+  const byHand = months.map(({ month }) => {
+    let sum = 0
+    for (const t of tables.transactions) if (t.kind === 'expense' && t.date.slice(0, 7) === month) sum += t.baseAmount
+    for (const item of unrecorded(household, tables.transactions, tables.balanceChecks)) {
+      if (item.delta < 0 && item.check.date.slice(0, 7) === month) sum -= item.delta
+    }
+    return sum
+  })
+
+  it('тринадцять повних місяців і грудень, що триває', () => {
+    expect(months.map((item) => item.month)).toEqual(Array.from({ length: 14 }, (_, i) => addMonths('2025-11', i)))
+    expect(months.filter((item) => item.full)).toHaveLength(13)
+    expect(months[13]).toMatchObject({ month: '2026-12', full: false, current: true })
+    expect(view.fullCount).toBe(13)
+  })
+
+  it('місячні суми витрат збігаються з підрахунком руками', () => {
+    expect(view.total.amounts).toEqual(byHand)
+    expect(byHand.slice(0, 3)).toEqual([835_680, 1_017_800, 1_100_215])
+    expect(byHand[12]).toBe(877_040)
+    // Сума рядів кожного місяця дорівнює сумі місяця.
+    months.forEach((_, i) => {
+      expect(view.series.reduce((sum, series) => sum + series.amounts[i]!, 0)).toBe(byHand[i])
+    })
+  })
+
+  it('нахил лінії тренду: b = Σ(x − x̄)(y − ȳ) ÷ Σ(x − x̄)² за тринадцять повних місяців', () => {
+    const y = byHand.slice(0, 13)
+    const n = y.length
+    const xMean = (n - 1) / 2
+    const yMean = y.reduce((a, b) => a + b, 0) / n
+    let top = 0
+    let bottom = 0
+    y.forEach((value, x) => {
+      top += (x - xMean) * (value - yMean)
+      bottom += (x - xMean) * (x - xMean)
+    })
+    const trend = view.total.trend!
+    expect(bottom).toBe(182)
+    expect(trend.slope).toBeCloseTo(top / bottom, 6)
+    expect(trend.mean).toBeCloseTo(yMean, 6)
+    expect(trend.intercept).toBeCloseTo(yMean - (top / bottom) * xMean, 6)
+    // Витрати сім'ї повільно спадають: близько 11 тисяч на місяць, це 1,2% від середнього 891 тисячі.
+    expect(Math.round(trend.slope)).toBe(-11_059)
+    expect(Math.round(trend.mean)).toBe(891_367)
+    expect(formatPercent(trend.slopeShare, 'uk', 'always')).toBe('-1,2%')
+    expect(view.total.line[13]).toBeNull()
+    expect(view.total.line[0]).toBeCloseTo(trend.intercept, 6)
+  })
+
+  it('ковзне середнє листопада — середнє вересня, жовтня й листопада', () => {
+    expect(view.total.average[12]).toBeCloseTo((byHand[10]! + byHand[11]! + byHand[12]!) / 3, 6)
+    expect(view.total.average[0]).toBe(byHand[0])
+    expect(view.total.average[1]).toBeCloseTo((byHand[0]! + byHand[1]!) / 2, 6)
+    expect(view.total.average[13]).toBeNull()
+  })
+
+  it('відсотки листопада: до жовтня, до середнього за три місяці й до листопада торік', () => {
+    const { changes, amount } = view.total.row
+    expect(view.months[view.selected]!.month).toBe('2026-11')
+    expect(amount).toBe(877_040)
+    // (877 040 − 856 396) ÷ 856 396
+    expect(changes.toPrevious.diff).toBe(20_644)
+    expect(changes.toPrevious.share).toBeCloseTo(20_644 / 856_396, 10)
+    expect(formatPercent(changes.toPrevious.share, 'uk', 'always')).toBe('+2,4%')
+    // Середнє серпня–жовтня: (796 510 + 759 640 + 856 396) ÷ 3 = 804 182
+    expect(changes.toAverage.base).toBeCloseTo(804_182, 6)
+    expect(formatPercent(changes.toAverage.share, 'uk', 'always')).toBe('+9,1%')
+    // Листопад 2025: 835 680
+    expect(changes.toLastYear.diff).toBe(41_360)
+    expect(formatPercent(changes.toLastYear.share, 'uk', 'always')).toBe('+4,9%')
+    const six = buildFlowView(entries, tables.categories, months, rules, { ...base, kind: 'expense', breakdown: 'total', window: 6 })
+    expect(six.total.row.changes.toAverage.base).toBeCloseTo(byHand.slice(6, 12).reduce((a, b) => a + b, 0) / 6, 6)
+  })
+
+  it('частки: тип у витратах місяця й від надходжень місяця', () => {
+    const food = view.series.find((series) => series.key === 'preset.expense.food')!
+    let income = 0
+    for (const t of entries) if (t.kind === 'income' && t.date.slice(0, 7) === '2026-11') income += t.baseAmount
+    expect(food.row.expenseShare).toBeCloseTo(food.row.amount / 877_040, 10)
+    expect(food.row.incomeShare).toBeCloseTo(food.row.amount / income, 10)
+    expect(view.series.reduce((sum, series) => sum + (series.row.expenseShare ?? 0), 0)).toBeCloseTo(1, 10)
+  })
+
+  it('нульовий знаменник показує «—»', () => {
+    // Першого місяця порівнювати нема з чим, а торішнього грудня в обліку не було.
+    const first = buildFlowView(entries, tables.categories, months, rules, { ...base, kind: 'expense', breakdown: 'category', month: '2025-11' })
+    expect(formatPercent(first.total.row.changes.toPrevious.share, 'uk')).toBe('—')
+    expect(formatPercent(first.total.row.changes.toLastYear.share, 'uk')).toBe('—')
+    // Тип, якого в попередньому місяці не було: різниця є, відсотка немає.
+    const zeroBase = view.series.flatMap((series) =>
+      months.map((_, i) => ({ series, i })).filter(({ i }) => i > 0 && i < 13 && series.amounts[i - 1] === 0 && series.amounts[i]! > 0),
+    )[0]!
+    expect(zeroBase).toBeDefined()
+    const at = buildFlowView(entries, tables.categories, months, rules, {
+      ...base,
+      kind: 'expense',
+      breakdown: 'category',
+      month: months[zeroBase.i]!.month,
+    })
+    const row = at.series.find((series) => series.key === zeroBase.series.key)!.row
+    expect(row.changes.toPrevious.diff).toBe(row.amount)
+    expect(row.changes.toPrevious.share).toBeNull()
+    expect(formatPercent(row.changes.toPrevious.share, 'uk', 'always')).toBe('—')
+  })
+
+  it('із двома повними місяцями лінії тренду немає, з трьома — є', () => {
+    const lineFor = (count: number) => {
+      const short = generateFakeData({ today, months: count }).tables
+      const home = short.household[0]!
+      const list = analysisMonths(dataStart(home, short.transactions), today, home.monthStarts)
+      const all = [...short.transactions, ...unrecordedEntries(home, short.transactions, short.balanceChecks)]
+      const result = buildFlowView(all, short.categories, list, home.monthStarts, { ...base, kind: 'expense', breakdown: 'total' })
+      return { full: result.fullCount, trend: result.total.trend, average: result.total.average }
+    }
+    const two = lineFor(3)
+    expect(two.full).toBe(2)
+    expect(two.trend).toBeNull()
+    expect(two.average.slice(0, 2).every((value) => value !== null)).toBe(true)
+    const three = lineFor(4)
+    expect(three.full).toBe(3)
+    expect(three.trend).not.toBeNull()
+  })
+
+  it('найбільші типи стоять на графіку окремо, решта — в «Іншому», незареєстровані — окремим рядом', () => {
+    expect(view.shown.map((series) => series.key)).toEqual([
+      'preset.expense.housing',
+      'preset.expense.food',
+      'preset.expense.loans',
+      'preset.expense.car',
+      'preset.expense.other',
+      'preset.expense.leisure',
+      UNRECORDED_KEY,
+    ])
+    expect(view.series).toHaveLength(12)
+    months.forEach((_, i) => {
+      const drawn = view.shown.reduce((sum, series) => sum + series.amounts[i]!, 0) + view.other!.amounts[i]!
+      expect(drawn).toBe(byHand[i])
+    })
+    expect(view.hasUnrecorded).toBe(true)
+  })
+
+  it('персонажі: «Спільне», люди й тварини; разом — усі витрати', () => {
+    const byMember = buildFlowView(entries, tables.categories, months, rules, { ...base, kind: 'expense', breakdown: 'member' })
+    const ids = new Set(tables.members.map((member) => member.id))
+    const people = byMember.series.filter((series) => ids.has(series.key))
+    expect(people).toHaveLength(5)
+    expect(byMember.series[0]!.key).toBe('shared')
+    expect(byMember.total.amounts).toEqual(byHand)
+    // Вибраний персонаж: частка у витратах сім'ї за листопад.
+    const eve = tables.members.find((member) => member.name === 'Єва')!
+    const own = buildFlowView(entries, tables.categories, months, rules, {
+      ...base,
+      kind: 'expense',
+      breakdown: 'category',
+      scope: { by: 'member', key: eve.id },
+    })
+    expect(own.total.row.expenseShare).toBeCloseTo(own.total.row.amount / 877_040, 10)
+    expect(own.total.trend).not.toBeNull()
+  })
+
+  it('чистий потік і залишок сходяться з Оглядом', () => {
+    const net = buildNetView(entries, tables.categories, months, rules, { period: 'all', window: 3, unit: 'money', unrecorded: true })
+    months.forEach((month, i) => {
+      const range = budgetMonthRange(month.month, rules)
+      expect(net.amounts[i]).toBe(totals(entries.filter((t) => t.date >= range.from && t.date <= range.to)).net)
+    })
+    const balance = buildBalanceView(household, tables.transactions, tables.balanceChecks, household.reserveFund, months, today, {
+      period: 'all',
+      window: 3,
+    })
+    expect(balance.amounts[13]).toBe(balanceOn(household, tables.transactions, tables.balanceChecks, today))
+    // Залишок кінця місяця — це залишок попереднього плюс чистий потік місяця.
+    for (let i = 1; i < 13; i++) expect(balance.amounts[i]).toBe(balance.amounts[i - 1]! + net.amounts[i]!)
+    expect(balance.reserve.every((value) => value === 500_000)).toBe(true)
+    expect(balance.trend!.slope).toBeGreaterThan(0)
+  })
+})
+
+describe('вигадані дані в порадах', () => {
+  it('є поради різних рівнів, і кожна посилається на наявні записи', () => {
+    const { tables } = data
+    const household = tables.household[0]!
+    const ctx: PlanContext = { monthStarts: household.monthStarts, rates: tables.rates, baseCurrency: household.baseCurrency }
+    const index = buildPlanIndex(tables.planItems, tables.occurrences, tables.transactions)
+    const goalIndex = buildGoalIndex(tables.goals, tables.goalEntries, tables.transactions)
+    const goals = goalStates(goalIndex, household.monthStarts, today)
+    const balance = balanceOn(household, tables.transactions, tables.balanceChecks, today)
+    const setAside = setAsideTotal(setAsideLines(index, ctx, today))
+    const list = buildAdvice({
+      today,
+      monthStarts: household.monthStarts,
+      categories: tables.categories,
+      entries: [...tables.transactions, ...unrecordedEntries(household, tables.transactions, tables.balanceChecks)],
+      start: dataStart(household, tables.transactions),
+      budgets: tables.budgets,
+      index,
+      ctx,
+      attention: needsAttention(index, ctx, today),
+      goals,
+      goalIndex,
+      forecast: forecast({
+        household,
+        monthStarts: household.monthStarts,
+        reserveFund: household.reserveFund,
+        transactions: tables.transactions,
+        checks: tables.balanceChecks,
+        categories: tables.categories,
+        budgets: tables.budgets,
+        index,
+        ctx,
+        goals,
+        today,
+      }),
+      reserve: reserveState(balance, reserveFor('2026-12', household.reserveFund), setAside + goalsSaved(goals)),
+      backup: { days: 20, never: false },
+    })
+    expect(list.map((advice) => advice.kind)).toEqual([
+      'overdue',
+      'limitAtRisk',
+      'categoryGrowing',
+      'categoryGrowing',
+      'backup',
+      'subscriptions',
+    ])
+    expect(new Set(list.map((advice) => advice.level))).toEqual(new Set(['critical', 'attention', 'info']))
+    const categoryIds = new Set(tables.categories.map((category) => category.id))
+    for (const advice of list) {
+      if (advice.kind === 'limitAtRisk' || advice.kind === 'categoryGrowing') expect(categoryIds.has(advice.categoryId)).toBe(true)
+    }
+    const subscriptions = list.find((advice) => advice.kind === 'subscriptions')
+    expect(subscriptions).toMatchObject({ count: 2, perYear: 86_770, perMonth: 7_231 })
   })
 })

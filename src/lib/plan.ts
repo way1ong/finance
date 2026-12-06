@@ -1,3 +1,4 @@
+import { ADVICE_RULES } from './adviceRules'
 import { amountFor } from './amounts'
 import { addDays, diffDays, type IsoDate } from './date'
 import { goalsMonth, type GoalState } from './goals'
@@ -338,7 +339,7 @@ export function remainingOf(item: PlanItem, index: PlanIndex, ctx: PlanContext, 
 /* ---------- Календар ---------- */
 
 /** Місяць підсвічується, коли сума платежів перевищує середню на стільки й більше. */
-export const HEAVY_MONTH_EXCESS = 0.3
+export const HEAVY_MONTH_EXCESS = ADVICE_RULES.heavyMonthExcess
 
 export interface CalendarMonth {
   month: MonthKey

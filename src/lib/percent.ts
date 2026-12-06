@@ -20,6 +20,15 @@ export function change(current: number | null | undefined, previous: number | nu
 export type PercentSign = 'auto' | 'always'
 
 /**
+ * Зміна частки у відсоткових пунктах, завжди зі знаком і з одним знаком після коми:
+ * 0,004 → «+0,4», −0,0125 → «−1,3». Так підписано нахил лінії тренду, коли графік показує відсотки.
+ */
+export function formatPoints(value: number | null, locale: string): string {
+  if (value === null || !Number.isFinite(value)) return NO_DATA
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' }).format(value * 100)
+}
+
+/**
  * Відсоток для показу: цілий, а значення менші за 10% — з одним знаком після коми.
  * 0,0934 → «9,3%», 0,25 → «25%», 0 → «0%», null → «—».
  */

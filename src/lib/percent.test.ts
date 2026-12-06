@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { change, formatPercent, ratio } from './percent'
+import { change, formatPercent, formatPoints, ratio } from './percent'
 
 const plain = (s: string) => s.replace(/[  ]/g, ' ')
 
@@ -21,6 +21,20 @@ describe('ratio і change', () => {
     expect(change(80, 100)).toBeCloseTo(-0.2)
     expect(change(50, 0)).toBeNull()
     expect(change(null, 100)).toBeNull()
+  })
+})
+
+describe('formatPoints', () => {
+  it('відсоткові пункти зі знаком і одним знаком після коми', () => {
+    expect(plain(formatPoints(0.004, 'uk-UA'))).toBe('+0,4')
+    expect(plain(formatPoints(0.1234, 'en-GB'))).toBe('+12.3')
+    expect(formatPoints(-0.0125, 'en-GB')).toMatch(/^[-−]1\.3$/)
+  })
+
+  it('нуль без знака, а без даних — риска', () => {
+    expect(plain(formatPoints(0, 'uk-UA'))).toBe('0,0')
+    expect(formatPoints(null, 'uk-UA')).toBe('—')
+    expect(formatPoints(Number.NaN, 'uk-UA')).toBe('—')
   })
 })
 
