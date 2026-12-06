@@ -63,6 +63,7 @@ import {
   saveTransaction,
   setGoalClosed,
   setPlanItemActive,
+  setPlanItemEnd,
   transferScenario,
   updateHousehold,
   type GoalInput,
@@ -87,9 +88,19 @@ const fresh: FreshStart = {
   reserveFund: 0,
 }
 
-/** Таблиці такими, якими вони були у форматі 4 і в базі версії 5: без сценаріїв «Що якби». */
-function toV4(tables: Tables): Omit<Tables, 'scenarios'> {
-  const { scenarios: _scenarios, ...rest } = tables
+type TablesV5 = Omit<Tables, 'planItems'> & { planItems: Omit<PlanItemRow, 'loan'>[] }
+
+/** Таблиці такими, якими вони були у форматі 5 і в базі версії 6: планові платежі ще не мають поля кредиту. */
+function toV5(tables: Tables): TablesV5 {
+  return { ...tables, planItems: tables.planItems.map(({ loan: _loan, ...item }) => item) }
+}
+
+/** Планові платежі старої бази такими, якими їх бачить ця версія: жоден не є кредитом із графіком. */
+const withoutLoan = (rows: readonly PlanItemRow[]): PlanItemRow[] => rows.map((item) => ({ ...item, loan: null }))
+
+/** Таблиці такими, якими вони були у форматі 4 і в базі версії 5: ще й без сценаріїв «Що якби». */
+function toV4(tables: Tables): Omit<TablesV5, 'scenarios'> {
+  const { scenarios: _scenarios, ...rest } = toV5(tables)
   return rest
 }
 
@@ -1444,7 +1455,8 @@ describe('оновлення бази з версії 5', () => {
       // База повертає рядки за ідентифікатором, тому порівнюється вміст, а не порядок.
       const sort = (rows: readonly { id: string }[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
       for (const table of TABLE_NAMES) {
-        expect(sort(parsed.file.tables[table]), table).toEqual(table === 'scenarios' ? [] : sort(fake.tables[table]))
+        const expected = table === 'scenarios' ? [] : table === 'planItems' ? withoutLoan(fake.tables.planItems) : fake.tables[table]
+        expect(sort(parsed.file.tables[table]), table).toEqual(sort(expected))
       }
     }
 
@@ -1463,16 +1475,114 @@ describe('оновлення бази з версії 5', () => {
     expect(await upgraded.scenarios.count()).toBe(0)
     const sort = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
     for (const table of Object.keys(v4)) {
-      expect(sort(await upgraded.table<{ id: string }>(table).toArray()), table).toEqual(sort(v4[table] as { id: string }[]))
+      // Плановим платежам наступне оновлення (версія 7) дописує порожнє поле кредиту.
+      const expected = table === 'planItems' ? withoutLoan(fake.tables.planItems) : (v4[table] as { id: string }[])
+      expect(sort(await upgraded.table<{ id: string }>(table).toArray()), table).toEqual(sort(expected))
     }
 
     // Знімок для «скасувати імпорт» теж має таблицю сценаріїв: він повертається в базу цієї версії.
     const snapshot = (await upgraded.snapshots.get('lastImport'))!
     expect(snapshot.tables.scenarios).toEqual([])
-    expect(snapshot.tables.planItems).toEqual(fake.tables.planItems)
+    expect(snapshot.tables.planItems).toEqual(withoutLoan(fake.tables.planItems))
     upgraded.close()
 
     expect(await checkMigration('0.8.0', name)).toBeNull()
+    await Dexie.delete(name)
+  })
+})
+
+describe('оновлення бази з версії 6', () => {
+  const name = 'finance-upgrade-v6-test'
+  const fake = generateFakeData({ today: '2026-12-05', months: 3 })
+  const v5 = toV5(fake.tables) as Record<string, unknown[]>
+
+  /** База такою, якою її створював випуск 0.10.0. */
+  async function seedV6(options: { snapshot?: boolean } = {}) {
+    await Dexie.delete(name)
+    const old = new Dexie(name)
+    old.version(1).stores({ local: 'key', wallpapers: 'id' })
+    old.version(2).stores({
+      members: 'id',
+      categories: 'id',
+      transactions: 'id, date, createdAt',
+      rates: 'id',
+      household: 'id',
+      snapshots: 'key',
+    })
+    old.version(3).stores({ balanceChecks: 'id, date' })
+    old.version(4).stores({ planItems: 'id', occurrences: 'id', budgets: 'id', transactions: 'id, date, createdAt, planItemId' })
+    old.version(5).stores({ goals: 'id', goalEntries: 'id', transactions: 'id, date, createdAt, planItemId, goalId' })
+    old.version(6).stores({ scenarios: 'id' })
+    await old.open()
+    for (const [table, rows] of Object.entries(v5)) await old.table(table).bulkPut(rows)
+    await old.table('local').bulkPut([
+      { key: 'deviceId', value: 'device-old' },
+      { key: 'memberId', value: fake.meId },
+      { key: 'language', value: 'uk' },
+    ])
+    if (options.snapshot) {
+      await old.table('snapshots').put({ key: 'lastImport', takenAt: '2026-12-01T10:00:00.000Z', tables: v5, memberId: null, importHistory: {} })
+    }
+    old.close()
+  }
+
+  it('вигадані дані мають кредит, а стара база про нього ще не знає', () => {
+    expect(fake.tables.planItems.some((item) => item.loan !== null)).toBe(true)
+    for (const item of v5.planItems!) expect(item).not.toHaveProperty('loan')
+  })
+
+  it('пропонує копію у форматі 5 з усіма даними; сама перевірка базу не змінює', async () => {
+    await seedV6()
+    const pending = await checkMigration('0.11.0', name, new Date(2026, 11, 5, 15, 42))
+    expect(pending?.from).toBe(6)
+    expect(pending?.copy.encrypted).toBe(false)
+    const raw = JSON.parse(pending!.copy.text) as { formatVersion: number; tables: Record<string, unknown[]> }
+    expect(raw.formatVersion).toBe(5)
+    expect(Object.keys(raw.tables).sort()).toEqual([...TABLE_NAMES].sort())
+    expect(raw.tables.planItems).toHaveLength(fake.tables.planItems.length)
+    for (const item of raw.tables.planItems!) expect(item).not.toHaveProperty('loan')
+    expect(raw.tables.scenarios).toHaveLength(fake.tables.scenarios.length)
+
+    // Копію відкриє і ця версія застосунку: жоден платіж у ній не є кредитом, решта та сама.
+    const parsed = parseExport(pending!.copy.text)
+    expect(parsed.ok).toBe(true)
+    if (parsed.ok) {
+      const sort = (rows: readonly { id: string }[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
+      for (const table of TABLE_NAMES) {
+        const expected = table === 'planItems' ? withoutLoan(fake.tables.planItems) : fake.tables[table]
+        expect(sort(parsed.file.tables[table]), table).toEqual(sort(expected))
+      }
+    }
+
+    const peek = new Dexie(name)
+    await peek.open()
+    expect(peek.verno).toBe(6)
+    peek.close()
+    await Dexie.delete(name)
+  })
+
+  it('оновлення дописує платежам порожнє поле кредиту; версії записів і решта даних не змінюються', async () => {
+    await seedV6({ snapshot: true })
+    const upgraded = new FinanceDb(name)
+    await upgraded.open()
+    expect(upgraded.verno).toBe(DB_VERSION)
+    const sort = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
+    for (const table of Object.keys(v5)) {
+      const expected = table === 'planItems' ? withoutLoan(fake.tables.planItems) : (v5[table] as { id: string }[])
+      expect(sort(await upgraded.table<{ id: string }>(table).toArray()), table).toEqual(sort(expected))
+    }
+    const items = await upgraded.planItems.toArray()
+    expect(items.every((item) => item.loan === null)).toBe(true)
+    const revs = new Map(fake.tables.planItems.map((item) => [item.id, item.rev]))
+    expect(items.every((item) => item.rev === revs.get(item.id))).toBe(true)
+
+    // Знімок для «скасувати імпорт» теж отримує поле: він повертається в базу цієї версії.
+    const snapshot = (await upgraded.snapshots.get('lastImport'))!
+    expect(snapshot.tables.planItems).toEqual(withoutLoan(fake.tables.planItems))
+    expect(snapshot.tables.scenarios).toEqual(fake.tables.scenarios)
+    upgraded.close()
+
+    expect(await checkMigration('0.11.0', name)).toBeNull()
     await Dexie.delete(name)
   })
 })
@@ -1608,6 +1718,7 @@ describe('план: платежі, винятки, ліміти', () => {
     endDate: null,
     setAside: false,
     remindDays: 3,
+    loan: null,
     ...over,
   })
 
@@ -1712,6 +1823,76 @@ describe('план: платежі, винятки, ліміти', () => {
     await expect(savePlanItem(rent({ schedule: { unit: 'month', every: 0, anchorDate: '2099-01-01', weekendShift: 'none' } }))).rejects.toThrow()
     await expect(savePlanItem(rent(), 'missing')).rejects.toThrow()
     expect(await db.planItems.count()).toBe(0)
+  })
+
+  it('кредит: борг, дата й ставка зберігаються з платежем; ставка — без зайвих нулів і з крапкою', async () => {
+    const loan = { balance: 3_200_000, date: '2026-12-06', rate: '8,490' }
+    const id = await savePlanItem(rent({ name: 'Кредит', loan }))
+    expect((await db.planItems.get(id))!.loan).toEqual({ balance: 3_200_000, date: '2026-12-06', rate: '8.49' })
+
+    // Та сама ставка, записана інакше, — не зміна: версія запису лишається.
+    const before = (await db.planItems.get(id))!
+    await savePlanItem(rent({ name: 'Кредит', loan: { ...loan, rate: '8.49' } }), id)
+    expect((await db.planItems.get(id))!.rev).toBe(before.rev)
+
+    await savePlanItem(rent({ name: 'Кредит', loan: { balance: 3_100_000, date: '2027-01-06', rate: '7.9' } }), id)
+    const changed = (await db.planItems.get(id))!
+    expect(changed.loan).toEqual({ balance: 3_100_000, date: '2027-01-06', rate: '7.9' })
+    expect(changed.rev).not.toBe(before.rev)
+    expect(changed.baseRev).toBe(before.baseRev)
+
+    await savePlanItem(rent({ name: 'Кредит', loan: null }), id)
+    expect((await db.planItems.get(id))!.loan).toBeNull()
+  })
+
+  it('кредит буває лише у витрати раз на 1, 2, 3, 4, 6 чи 12 місяців: для решти поле лишається порожнім', async () => {
+    const loan = { balance: 500_000, date: '2026-12-06', rate: '12' }
+    const every = (unit: 'week' | 'month' | 'year' | 'once', step: number) => ({ unit, every: step, anchorDate: '2099-01-01', weekendShift: 'none' as const })
+    const stored = async (over: Partial<PlanItemInput>) => (await db.planItems.get(await savePlanItem(rent({ loan, ...over }))))!.loan
+    expect(await stored({ kind: 'income', categoryId: 'preset.income.salary' })).toBeNull()
+    expect(await stored({ schedule: every('week', 2) })).toBeNull()
+    expect(await stored({ schedule: every('month', 5) })).toBeNull()
+    expect(await stored({ schedule: every('year', 2) })).toBeNull()
+    expect(await stored({ schedule: every('once', 1) })).toBeNull()
+    for (const step of [1, 2, 3, 4, 6, 12]) expect(await stored({ schedule: every('month', step) }), String(step)).toEqual(loan)
+    expect(await stored({ schedule: every('year', 1) })).toEqual(loan)
+
+    // Розклад змінили на тижневий: графік більше не рахується, кредит знімається.
+    const id = await savePlanItem(rent({ loan }))
+    await savePlanItem(rent({ loan, schedule: every('week', 1) }), id)
+    expect((await db.planItems.get(id))!.loan).toBeNull()
+  })
+
+  it('неправильний кредит у базу не потрапляє', async () => {
+    const good = { balance: 500_000, date: '2026-12-06', rate: '12' }
+    await expect(savePlanItem(rent({ loan: { ...good, balance: 0 } }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ loan: { ...good, balance: 10.5 } }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ loan: { ...good, date: '2026-02-30' } }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ loan: { ...good, rate: '101' } }))).rejects.toThrow()
+    await expect(savePlanItem(rent({ loan: { ...good, rate: 'abc' } }))).rejects.toThrow()
+    expect(await db.planItems.count()).toBe(0)
+  })
+
+  it('остання дата з графіка кредиту: ставиться одним записом, решта полів платежу не змінюється', async () => {
+    const id = await savePlanItem(rent({ loan: { balance: 500_000, date: '2026-12-06', rate: '12' } }))
+    const before = (await db.planItems.get(id))!
+    await setPlanItemEnd(id, '2099-06-01')
+    const after = (await db.planItems.get(id))!
+    expect(after).toEqual({ ...before, endDate: '2099-06-01', rev: after.rev, updatedAt: after.updatedAt })
+    expect(after.rev).not.toBe(before.rev)
+
+    // Та сама дата вдруге — без нової версії.
+    await setPlanItemEnd(id, '2099-06-01')
+    expect((await db.planItems.get(id))!.rev).toBe(after.rev)
+
+    await expect(setPlanItemEnd(id, '2098-12-01')).rejects.toThrow()
+    await expect(setPlanItemEnd(id, '2099-02-30')).rejects.toThrow()
+    await expect(setPlanItemEnd('missing', '2099-06-01')).rejects.toThrow()
+    const once = await savePlanItem(rent({ schedule: { unit: 'once', every: 1, anchorDate: '2099-01-01', weekendShift: 'none' } }))
+    await expect(setPlanItemEnd(once, '2099-06-01')).rejects.toThrow()
+    await deletePlanItem(id)
+    await expect(setPlanItemEnd(id, '2099-07-01')).rejects.toThrow()
+    expect((await db.planItems.get(id))!.endDate).toBe('2099-06-01')
   })
 
   it('«Сплачено»: запис позначається платежем і датою за розкладом; зв\'язок знімається й лишається при правці', async () => {
@@ -1842,6 +2023,7 @@ describe('сценарії «Що якби»', () => {
     endDate: null,
     setAside: false,
     remindDays: 3,
+    loan: null,
     ...over,
   })
 

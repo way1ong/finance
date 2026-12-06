@@ -7,6 +7,7 @@ import { buildExport, parseExport, serializeExport } from './exchange'
 import { generateFakeData } from './fakeData'
 import { forecast } from './forecast'
 import { buildGoalIndex, goalStates, goalsSaved } from './goals'
+import { loanPlan } from './loanPlan'
 import { RHYTHMS, budgetId, occurrenceId } from './model'
 import { addMonths, budgetMonthOf, budgetMonthRange } from './month'
 import { formatPercent } from './percent'
@@ -217,6 +218,33 @@ describe('вигаданий план', () => {
     expect(status('Подарунки до свят')).toMatchObject({ status: 'expected', date: '2026-12-21' })
     const january = monthOccurrences(index, ctx, '2027-01', today)
     expect(january.find((o) => o.item.name === 'Spotify')).toMatchObject({ status: 'skipped' })
+  })
+
+  it('кредит за авто має графік погашення, що закінчується разом із планом', () => {
+    const credit = item('Кредит за авто')
+    expect(credit.loan).toMatchObject({ date: '2025-11-01', rate: '9.9' })
+    const plan = loanPlan(credit, index, ctx, today)!
+    // 13 платежів уже внесено, 11 попереду: останній — в останню дату платежу.
+    expect(plan.doneCount).toBe(13)
+    expect(plan.leftCount).toBe(11)
+    expect(plan.rows).toHaveLength(24)
+    expect(plan.payoffDate).toBe(credit.endDate)
+    expect(plan).toMatchObject({ remaining: 0, shortfall: 'none', unneeded: 0, growing: false, closed: false })
+    expect(plan.debt).toBeLessThan(credit.loan!.balance)
+    // Останній платіж трохи менший за звичайний: саме стільки лишилось боргу з відсотками.
+    const last = plan.rows[23]!
+    expect(last.payment).toBeGreaterThan(80_000)
+    expect(last.payment).toBeLessThanOrEqual(85_000)
+    expect(last.balance).toBe(0)
+    // Інший розмір історії дає такий самий охайний графік.
+    for (const months of [3, 8, 26]) {
+      const other = generateFakeData({ today, months })
+      const otherIndex = buildPlanIndex(other.tables.planItems, other.tables.occurrences, other.tables.transactions)
+      const otherCredit = other.tables.planItems.find((p) => p.name === 'Кредит за авто')!
+      const otherPlan = loanPlan(otherCredit, otherIndex, ctx, today)!
+      expect(otherPlan.payoffDate).toBe(otherCredit.endDate)
+      expect(otherPlan).toMatchObject({ remaining: 0, unneeded: 0 })
+    }
   })
 
   it('зміна суми зарплати не чіпає минулі місяці', () => {

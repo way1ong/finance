@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { isIsoDate } from './date'
+import { normalizeLoanRate } from './loan'
 import {
   HOUSEHOLD_ID,
   KINDS,
@@ -45,9 +46,10 @@ export const EXPORT_FORMAT = 'finance.way1ong.eu'
  * 2 (етап 1.1) — таблиця `balanceChecks` і поле `household.reserveFund`;
  * 3 (етап 3) — таблиці `planItems`, `occurrences`, `budgets`;
  * 4 (етап 3.1) — таблиці `goals`, `goalEntries` і поле `transactions.goalId`;
- * 5 (етап 5) — таблиця `scenarios`.
+ * 5 (етап 5) — таблиця `scenarios`;
+ * 6 (етап 6.3) — поле `planItems.loan`.
  */
-export const FORMAT_VERSION = 5
+export const FORMAT_VERSION = 6
 
 /** Обмеження довжини тексту: ті самі діють у формах. */
 export const LIMITS = { name: 60, note: 500, emoji: 32 } as const
@@ -143,6 +145,13 @@ const planItem: z.ZodType<PlanItem> = z.object({
   setAside: z.boolean(),
   remindDays: z.int().min(0).max(REMIND_DAYS_MAX),
   active: z.boolean(),
+  loan: z
+    .object({
+      balance: z.int().positive(),
+      date: isoDate,
+      rate: z.string().refine((value) => normalizeLoanRate(value) === value, 'must be a rate like "8.49", from 0 to 100'),
+    })
+    .nullable(),
 })
 
 // Сталий `id` — це й є захист від двох винятків для одного разу та двох лімітів для одного типу.
@@ -388,6 +397,17 @@ export function upgradeTablesToV5(tables: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Таблиці формату 5 у форматі 6: жоден плановий платіж іще не має графіка погашення кредиту.
+ * Записи не отримують нової версії `rev`: обидва телефони роблять те саме перетворення.
+ */
+export function upgradeTablesToV6(tables: Record<string, unknown>): Record<string, unknown> {
+  const planItems = Array.isArray(tables.planItems)
+    ? tables.planItems.map((row: unknown) => (isObject(row) && row.loan === undefined ? { ...row, loan: null } : row))
+    : tables.planItems
+  return { ...tables, planItems }
+}
+
+/**
  * Приводить файл старішого формату до поточного. Кожна зміна формату додає сюди крок
  * `if (version < N) { … }`.
  */
@@ -398,6 +418,7 @@ function migrate(raw: Record<string, unknown>): Record<string, unknown> {
   if (version < 3 && isObject(tables)) tables = upgradeTablesToV3(tables)
   if (version < 4 && isObject(tables)) tables = upgradeTablesToV4(tables)
   if (version < 5 && isObject(tables)) tables = upgradeTablesToV5(tables)
+  if (version < 6 && isObject(tables)) tables = upgradeTablesToV6(tables)
   return { ...raw, tables }
 }
 

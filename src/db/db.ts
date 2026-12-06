@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie'
-import { upgradeTablesToV2, upgradeTablesToV3, upgradeTablesToV4, upgradeTablesToV5 } from '../lib/exchange'
+import { upgradeTablesToV2, upgradeTablesToV3, upgradeTablesToV4, upgradeTablesToV5, upgradeTablesToV6 } from '../lib/exchange'
 import type {
   BalanceCheck,
   Budget,
@@ -33,6 +33,8 @@ import type {
  *   Перехід 4 → 5 дописує наявним записам `goalId: null`, не змінюючи їх версії `rev`.
  * Версія 6 (етап 5): таблиця сценаріїв «Що якби» (`scenarios`).
  *   Перехід 5 → 6 наявних записів не змінює, лише додає порожню таблицю.
+ * Версія 7 (етап 6.3): поле `loan` у планових платежах — кредит для графіка погашення.
+ *   Перехід 6 → 7 дописує наявним платежам `loan: null`, не змінюючи їх версії `rev`.
  *
  * Кожна наступна версія, що змінює наявні записи, додає свій рядок у `LEGACY`
  * у `services/migration.ts`, щоб копію перед оновленням було з чого зібрати.
@@ -91,7 +93,7 @@ export interface Snapshot {
 }
 
 export const DB_NAME = 'finance'
-export const DB_VERSION = 6
+export const DB_VERSION = 7
 
 export class FinanceDb extends Dexie {
   local!: EntityTable<LocalSetting, 'key'>
@@ -179,7 +181,7 @@ export class FinanceDb extends Dexie {
             row.tables = upgradeTablesToV4(row.tables)
           })
       })
-    this.version(DB_VERSION)
+    this.version(6)
       .stores({ scenarios: 'id' })
       .upgrade(async (tx) => {
         await tx
@@ -189,6 +191,21 @@ export class FinanceDb extends Dexie {
             row.tables = upgradeTablesToV5(row.tables)
           })
       })
+    this.version(DB_VERSION).upgrade(async (tx) => {
+      // Те саме перетворення, що й для файлу формату 5: жоден платіж іще не має графіка погашення.
+      await tx
+        .table<Record<string, unknown>>('planItems')
+        .toCollection()
+        .modify((row) => {
+          if (row.loan === undefined) row.loan = null
+        })
+      await tx
+        .table<{ tables: Record<string, unknown> }>('snapshots')
+        .toCollection()
+        .modify((row) => {
+          row.tables = upgradeTablesToV6(row.tables)
+        })
+    })
   }
 }
 

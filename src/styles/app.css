@@ -3339,3 +3339,26 @@ button.change-row:active {
 .lock:focus-visible {
   outline: none;
 }
+
+/* ---------- Графік погашення кредиту ---------- */
+
+/* Рядки графіка беруть вигляд у таблиці змін: дата й платіж, а під ними три клітинки. */
+.loan-rows > .change-row:first-child {
+  box-shadow: none;
+}
+
+.loan-status {
+  font-size: 0.85rem;
+}
+
+.loan-status.tone-skipped {
+  color: var(--muted);
+}
+
+.loan-earlier {
+  margin-bottom: 8px;
+}
+
+.loan-note {
+  margin-top: 4px;
+}

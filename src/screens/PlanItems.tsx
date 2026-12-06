@@ -12,6 +12,7 @@ import { Page, Section } from '../components/Page'
 import { PlanTabs } from '../components/PlanTabs'
 import { latestAmount } from '../lib/amounts'
 import { shortDate } from '../lib/format'
+import { loanPlan } from '../lib/loanPlan'
 import { groupItems, nextOpen, remainingOf } from '../lib/plan'
 import { setAsideLines, setAsideTotal } from '../lib/setAside'
 
@@ -34,6 +35,7 @@ export function PlanItemsScreen() {
           item,
           next: nextOpen(item, plan.index, plan.ctx, today),
           remaining: remainingOf(item, plan.index, plan.ctx, today),
+          loan: loanPlan(item, plan.index, plan.ctx, today),
         })),
       })),
       lines,
@@ -58,12 +60,14 @@ export function PlanItemsScreen() {
 
       {view.groups.map(({ group, rows }) => (
         <Section key={group} title={t(`plan.group.${group}`)}>
-          {rows.map(({ item, next, remaining }) => {
-            // Другий рядок: для кредиту — скільки ще лишилось сплатити, для решти — найближча дата.
+          {rows.map(({ item, next, remaining, loan }) => {
+            // Другий рядок: для кредиту з графіком — борг на сьогодні, для платежу з останньою датою —
+            // скільки ще лишилось сплатити, для решти — найближча дата.
             // Разовий платіж уже назвав свою дату в розкладі; вдруге вона потрібна, лише якщо її перенесли.
             let status: string | null = null
             if (item.active) {
-              if (remaining && remaining.count > 0) status = tn('plan.remaining', remaining.count, { amount: fmt.money(remaining.amount) })
+              if (loan) status = loan.closed ? t('loan.closedTitle') : t('loan.listDebt', { amount: fmt.moneyIn(loan.debt, item.currency) })
+              else if (remaining && remaining.count > 0) status = tn('plan.remaining', remaining.count, { amount: fmt.money(remaining.amount) })
               else if (!next) status = t('plan.noNext')
               else if (item.schedule.unit !== 'once' || next.moved) status = t('plan.next', { date: shortDate(next.date, locale, today) })
             }
@@ -90,7 +94,7 @@ export function PlanItemsScreen() {
                   </span>
                 }
                 chevron
-                onClick={() => navigate(`plan/item/${item.id}`)}
+                onClick={() => navigate(loan ? `plan/item/${item.id}/loan` : `plan/item/${item.id}`)}
               />
             )
           })}

@@ -59,6 +59,7 @@ export function planItem(id: string, over: PlanItemOver = {}): PlanItem {
     setAside: false,
     remindDays: 3,
     active: true,
+    loan: null,
     ...rest,
   }
 }

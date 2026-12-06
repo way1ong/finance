@@ -354,6 +354,18 @@ export function useRecordText(file: Tables): RecordText {
         { fields: ['setAside'], label: 'plan.form.setAside', show: (r) => yesNo(r.setAside) },
         { fields: ['remindDays'], label: 'plan.form.remind', show: (r) => String(r.remindDays) },
         { fields: ['active'], label: 'import.field.active', show: (r) => yesNo(r.active) },
+        {
+          fields: ['loan'],
+          label: 'loan.title',
+          show: (r) =>
+            r.loan
+              ? t('loan.fieldValue', {
+                  amount: fmt.moneyIn(r.loan.balance, r.currency),
+                  date: longDate(r.loan.date, locale),
+                  rate: formatRate(r.loan.rate, locale),
+                })
+              : yesNo(false),
+        },
       ],
       occurrences: [
         {

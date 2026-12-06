@@ -19,6 +19,7 @@ import { monthOccurrences, planCalendar } from '../lib/plan'
 import { ForecastScreen } from './Forecast'
 import { GoalFormScreen, GoalScreen, GoalsScreen } from './Goals'
 import { LimitFormScreen, LimitsScreen } from './Limits'
+import { LoanScreen } from './Loan'
 import { PlanItemFormScreen } from './PlanItemForm'
 import { PlanItemsScreen } from './PlanItems'
 import { ScenarioScreen } from './Scenario'
@@ -29,8 +30,8 @@ import { CompareScreen, ScenarioFormScreen, ScenariosScreen } from './Scenarios'
 const CALENDAR_MONTHS = 12
 
 /**
- * Екран вкладки «План» за рештою шляху: `plan/items`, `plan/item/<id>`, `plan/goals`, `plan/goal/<id>`,
- * `plan/goal/<id>/edit`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`, `plan/scenarios`,
+ * Екран вкладки «План» за рештою шляху: `plan/items`, `plan/item/<id>`, `plan/item/<id>/loan`, `plan/goals`,
+ * `plan/goal/<id>`, `plan/goal/<id>/edit`, `plan/limits`, `plan/limit/<тип>`, `plan/forecast`, `plan/scenarios`,
  * `plan/scenario/<id>`, `plan/scenario/<id>/edit`, `plan/scenario/<id>/item/<пункт>`, `plan/compare`.
  */
 export function planScreen({ rest, query }: Route): ReactNode {
@@ -48,6 +49,7 @@ export function planScreen({ rest, query }: Route): ReactNode {
     case 'items':
       return <PlanItemsScreen />
     case 'item':
+      if (id && sub === 'loan') return <LoanScreen id={id} />
       return <PlanItemFormScreen id={id} query={query} />
     case 'goals':
       return <GoalsScreen />

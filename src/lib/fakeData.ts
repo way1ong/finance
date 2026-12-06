@@ -144,7 +144,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
     presetKey: string,
     amounts: number | AmountRule[],
     schedule: Partial<Schedule> & Pick<Schedule, 'anchorDate'>,
-    extra: Partial<Pick<PlanItem, 'memberId' | 'endDate' | 'setAside'>> = {},
+    extra: Partial<Pick<PlanItem, 'memberId' | 'endDate' | 'setAside' | 'loan'>> = {},
   ): PlanItem => {
     const full: Schedule = { unit: 'month', every: 1, weekendShift: 'none', ...schedule }
     const rhythm = rhythmOf(full)
@@ -163,11 +163,16 @@ export function generateFakeData(options: FakeOptions): FakeData {
         setAside: false,
         remindDays: defaultRemindDays(kind, rhythm),
         active: true,
+        loan: null,
         ...extra,
       },
       planStamp(setupTime),
     )
   }
+  // Кредит за авто: борг на початок історії такий, що рівні платежі гасять його разом з останньою датою плану.
+  const carLoan = { payment: 85_000, count: months + 10, rate: '9.9' }
+  let carDebt = 0
+  for (let i = 0; i < carLoan.count; i++) carDebt = (carDebt + carLoan.payment) / (1 + Number(carLoan.rate) / 1200)
   /** Місяць, з якого зросла зарплата Адама й ліміт на їжу. */
   const raiseIndex = 8
   const raiseMonth = addMonths(firstMonth, raiseIndex)
@@ -187,7 +192,18 @@ export function generateFakeData(options: FakeOptions): FakeData {
     rent: plan('Оренда квартири', 'expense', 'housing.rent', 290_000, { anchorDate: dayIn(0, 1) }),
     utilities: plan('Комунальні', 'expense', 'housing.utilities', 55_000, { anchorDate: dayIn(0, 15) }),
     telecom: plan('Інтернет і телефони', 'expense', 'housing.telecom', 14_990, { anchorDate: dayIn(0, 20) }),
-    loan: plan('Кредит за авто', 'expense', 'loans', 85_000, { anchorDate: dayIn(0, 8) }, { endDate: dayIn(months + 9, 8) }),
+    loan: plan(
+      'Кредит за авто',
+      'expense',
+      'loans',
+      carLoan.payment,
+      { anchorDate: dayIn(0, 8) },
+      {
+        endDate: dayIn(carLoan.count - 1, 8),
+        // Запас на заокруглення відсотків: останній платіж виходить трохи меншим за звичайний, а не більшим.
+        loan: { balance: Math.floor(carDebt) - carLoan.count, date: startDate, rate: carLoan.rate },
+      },
+    ),
     netflix: plan('Netflix', 'expense', 'subscriptions', 4_490, { anchorDate: dayIn(0, 3) }),
     spotify: plan('Spotify', 'expense', 'subscriptions', 2_990, { anchorDate: dayIn(0, 12) }, { memberId: adam.id }),
     insurance: plan('КАСКО на рік', 'expense', 'car.insurance', 118_000, { unit: 'year', anchorDate: dayIn(firstIndexOf(3), 14) }, { setAside: true }),
@@ -276,7 +292,7 @@ export function generateFakeData(options: FakeOptions): FakeData {
       ...paid(plans.utilities, day(15)),
     )
     add(day(20), 'expense', 'housing.telecom', 'fixed', 14_990, null, ...paid(plans.telecom, day(20)))
-    add(day(8), 'expense', 'loans', 'fixed', 85_000, null, 'авто', DEFAULT_BASE_CURRENCY, { plan: plans.loan, due: day(8) })
+    add(day(8), 'expense', 'loans', 'fixed', carLoan.payment, null, 'авто', DEFAULT_BASE_CURRENCY, { plan: plans.loan, due: day(8) })
     // Останній платіж за Netflix ще не внесено: на Огляді він прострочений.
     add(day(3), 'expense', 'subscriptions', 'fixed', 4_490, null, 'Netflix', DEFAULT_BASE_CURRENCY, {
       plan: plans.netflix,

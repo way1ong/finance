@@ -138,6 +138,7 @@ const planItem = (id: string, rev: string, baseRev: string | null, over: Partial
   setAside: false,
   remindDays: 3,
   active: true,
+  loan: null,
   ...over,
 })
 

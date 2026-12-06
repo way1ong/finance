@@ -81,6 +81,8 @@ export function addedFields(item: AddItem, env: ScenarioEnv): PlanFields | null 
     setAside: canSetAside(item.kind, schedule),
     remindDays: defaultRemindDays(item.kind, rhythm),
     active: true,
+    // Кредит зі сценарію стає звичайним плановим платежем: борг і ставку додають уже в плані.
+    loan: null,
   }
   return firstDate(fields) === null ? null : fields
 }

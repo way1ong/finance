@@ -4,6 +4,7 @@ import { useI18n } from '../app/i18n'
 import { useForecastInput } from '../app/plan'
 import { useFormat } from '../app/queries'
 import { goUp, navigate } from '../app/router'
+import { useSettled } from '../app/settled'
 import {
   horizonOf,
   horizonOptions,
@@ -37,6 +38,7 @@ export function ScenarioScreen({ id }: { id: string }) {
   const { t } = useI18n()
   const scenarios = useScenarios()
   const input = useForecastInput()
+  const settled = useSettled()
 
   if (!scenarios || !input) {
     return (
@@ -47,9 +49,10 @@ export function ScenarioScreen({ id }: { id: string }) {
   }
   const scenario = scenarios.find((item) => item.id === id)
   if (!scenario) {
+    // Щойно створений сценарій доходить сюди на мить пізніше за перехід: до того часу екран порожній.
     return (
-      <Page title={t('scenarios.list')} back={BACK}>
-        <Notice kind="error">{t('scenario.notFound')}</Notice>
+      <Page title={settled ? t('scenarios.list') : ''} back={BACK}>
+        {settled && <Notice kind="error">{t('scenario.notFound')}</Notice>}
       </Page>
     )
   }

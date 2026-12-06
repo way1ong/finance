@@ -4,7 +4,7 @@ import { useI18n } from '../app/i18n'
 import { usePlan } from '../app/plan'
 import { usePlanText } from '../app/planText'
 import { useFormat } from '../app/queries'
-import { goUp } from '../app/router'
+import { goUp, navigate } from '../app/router'
 import { useToday } from '../app/today'
 import { typeOptions } from '../app/typeOptions'
 import { useViewMonth } from '../app/viewMonth'
@@ -21,7 +21,9 @@ import { amountFor, normalizeAmounts } from '../lib/amounts'
 import { buildTree } from '../lib/categories'
 import { isIsoDate } from '../lib/date'
 import { LIMITS } from '../lib/exchange'
-import { monthPhrase, monthTitle, shortDate } from '../lib/format'
+import { formatRate, monthPhrase, monthTitle, shortDate } from '../lib/format'
+import { normalizeLoanRate } from '../lib/loan'
+import { canBeLoan, loanPlan } from '../lib/loanPlan'
 import { selectableMembers } from '../lib/members'
 import { KINDS, SCHEDULE_UNITS, WEEKEND_SHIFTS, type Kind, type PlanItem, type Schedule, type ScheduleUnit, type WeekendShift } from '../lib/model'
 import { decimalsOf, parseAmount } from '../lib/money'
@@ -46,6 +48,7 @@ function parseWhole(text: string, min: number, max: number): number | null {
 export function PlanItemFormScreen({ id, query }: { id?: string; query: Record<string, string> }) {
   const { t } = useI18n()
   const plan = usePlan()
+  const today = useToday()
   if (!plan) {
     return (
       <Page title="" back={BACK}>
@@ -61,10 +64,12 @@ export function PlanItemFormScreen({ id, query }: { id?: string; query: Record<s
       </Page>
     )
   }
-  return <ItemForm key={id ?? 'new'} existing={existing} query={query} />
+  // Борг на сьогодні для рядка «Графік погашення»: рахується зі збереженого платежу, а не з полів форми.
+  const debt = existing ? (loanPlan(existing, plan.index, plan.ctx, today)?.debt ?? null) : null
+  return <ItemForm key={id ?? 'new'} existing={existing} query={query} debt={debt} />
 }
 
-function ItemForm({ existing, query }: { existing: PlanItem | null; query: Record<string, string> }) {
+function ItemForm({ existing, query, debt }: { existing: PlanItem | null; query: Record<string, string>; debt: number | null }) {
   const { t, locale, categoryName } = useI18n()
   const { household, categories, members, categoryById, memberById } = useData()
   const fmt = useFormat()
@@ -91,6 +96,12 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
   // `null` — користувач іще не вибирав: діє звичне значення для такого платежу.
   const [remindText, setRemindText] = useState<string | null>(existing ? String(existing.remindDays) : null)
   const [setAside, setSetAside] = useState(existing?.setAside ?? true)
+  const [isLoan, setIsLoan] = useState(Boolean(existing?.loan))
+  const [loanBalanceText, setLoanBalanceText] = useState(() =>
+    existing?.loan ? amountToText(existing.loan.balance, decimalsOf(existing.currency), locale) : '',
+  )
+  const [loanDate, setLoanDate] = useState(existing?.loan?.date ?? today)
+  const [loanRateText, setLoanRateText] = useState(() => (existing?.loan ? formatRate(existing.loan.rate, locale) : ''))
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -107,6 +118,12 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
   const remindDays = remindText === null ? remindDefault : parseWhole(remindText, 0, REMIND_DAYS_MAX)
   const canAside = canSetAside(kind, schedule)
   const repeats = unit !== 'once'
+  // Кредит — витрата, що повторюється; графік рахується не для кожного розкладу.
+  const loanOffered = kind === 'expense' && repeats
+  const loanFits = canBeLoan(kind, schedule)
+  const loanOn = isLoan && loanOffered && loanFits
+  const loanBalance = parseAmount(loanBalanceText, decimals)
+  const loanRate = normalizeLoanRate(loanRateText)
 
   const currencyChanged = existing !== null && currency !== existing.currency
   const amountChanged = existing !== null && (amount !== savedAmount || currencyChanged)
@@ -121,6 +138,9 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
     date: !isIsoDate(anchorDate),
     end: repeats && endDate !== '' && (!isIsoDate(endDate) || endDate < anchorDate),
     remind: remindDays === null,
+    loanBalance: loanOn && (loanBalance === null || loanBalance <= 0),
+    loanDate: loanOn && !isIsoDate(loanDate),
+    loanRate: loanOn && loanRate === null,
   }
   const valid = !Object.values(errors).some(Boolean)
 
@@ -154,12 +174,11 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
     if (!touched.current.name) setName('')
   }
 
-  const run = async (action: () => Promise<unknown>) => {
+  const run = async <T,>(action: () => Promise<T>, then: (result: T) => void = () => goUp(BACK)) => {
     setBusy(true)
     setFailed(false)
     try {
-      await action()
-      goUp(BACK)
+      then(await action())
     } catch {
       setFailed(true)
       setBusy(false)
@@ -170,23 +189,34 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
     setSubmitted(true)
     if (!valid || amount === null || remindDays === null) return
     const from = amountFrom === 'always' || currencyChanged ? null : amountFrom === 'next' ? addMonths(current, 1) : current
-    void run(() =>
-      savePlanItem(
-        {
-          name,
-          kind,
-          categoryId,
-          memberId,
-          currency,
-          amount: existing && !amountChanged ? null : amount,
-          amountFrom: from,
-          schedule,
-          endDate: repeats && endDate ? endDate : null,
-          setAside: canAside && setAside,
-          remindDays,
-        },
-        existing?.id,
-      ),
+    const loan = loanOn && loanBalance !== null && loanRate !== null ? { balance: loanBalance, date: loanDate, rate: loanRate } : null
+    const before = existing?.loan
+    const loanChanged = loan !== null && (!before || before.balance !== loan.balance || before.date !== loan.date || before.rate !== loan.rate)
+    void run(
+      () =>
+        savePlanItem(
+          {
+            name,
+            kind,
+            categoryId,
+            memberId,
+            currency,
+            amount: existing && !amountChanged ? null : amount,
+            amountFrom: from,
+            schedule,
+            endDate: repeats && endDate ? endDate : null,
+            setAside: canAside && setAside,
+            remindDays,
+            loan,
+          },
+          existing?.id,
+        ),
+      // Новий чи змінений кредит одразу показує свій графік: там видно, чи сходяться борг, ставка й платежі.
+      (id) => {
+        if (loanChanged && !fromLoan) navigate(`plan/item/${id}/loan`, { replace: true })
+        else if (fromLoan && !loan) leaveLoan()
+        else goUp(BACK)
+      },
     )
   }
 
@@ -208,6 +238,11 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
   }
   const show = (failedField: boolean) => submitted && failedField
 
+  // Форму відкрито з графіка погашення: «Назад» і збереження повертають до нього.
+  const fromLoan = query.from === 'loan'
+  // Платіж прибрали або він перестав бути кредитом: графіка вже немає, тож повертатися нікуди — відкривається список.
+  const leaveLoan = () => navigate(BACK, { replace: true })
+
   const title = existing
     ? t(kind === 'income' ? 'plan.form.editIncome' : 'plan.form.editExpense')
     : t(kind === 'income' ? 'plan.form.newIncome' : 'plan.form.newExpense')
@@ -225,6 +260,18 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
       }
     >
       {existing && !existing.active && <Notice>{t('plan.form.pausedHint')}</Notice>}
+
+      {existing?.loan && existing.active && !fromLoan && (
+        <Section>
+          <ListRow
+            icon="plan"
+            label={t('loan.open')}
+            detail={debt === null ? undefined : t('loan.listDebt', { amount: fmt.moneyIn(debt, existing.currency) })}
+            chevron
+            onClick={() => navigate(`plan/item/${existing.id}/loan`)}
+          />
+        </Section>
+      )}
 
       <Section>
         <div className="form-fields in-card">
@@ -385,6 +432,52 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
         </div>
       </Section>
 
+      {loanOffered && (
+        <Section title={t('loan.title')}>
+          <div className="form-fields in-card">
+            {loanFits ? (
+              <SwitchRow label={t('loan.switch')} hint={t('loan.switchHint')} checked={isLoan} onChange={setIsLoan} />
+            ) : (
+              <span className="field-hint">{t('loan.unsupported')}</span>
+            )}
+
+            {loanOn && (
+              <>
+                <Field
+                  label={t('loan.balance', { currency })}
+                  hint={t('loan.balanceHint')}
+                  error={show(errors.loanBalance) ? t('loan.balanceInvalid') : undefined}
+                >
+                  <TextInput
+                    value={loanBalanceText}
+                    inputMode="decimal"
+                    placeholder="0"
+                    enterKeyHint="done"
+                    onChange={(e) => setLoanBalanceText(e.target.value)}
+                    onKeyDown={blur}
+                  />
+                </Field>
+
+                <Field label={t('loan.date')} hint={t('loan.dateHint')} error={show(errors.loanDate) ? t('loan.dateInvalid') : undefined}>
+                  <input className="input" type="date" value={loanDate} onChange={(e) => setLoanDate(e.target.value)} />
+                </Field>
+
+                <Field label={t('loan.rate')} hint={t('loan.rateHint')} error={show(errors.loanRate) ? t('loan.rateInvalid') : undefined}>
+                  <TextInput
+                    value={loanRateText}
+                    inputMode="decimal"
+                    placeholder="0"
+                    enterKeyHint="done"
+                    onChange={(e) => setLoanRateText(e.target.value)}
+                    onKeyDown={blur}
+                  />
+                </Field>
+              </>
+            )}
+          </div>
+        </Section>
+      )}
+
       <Section>
         <div className="form-fields in-card">
           <Field
@@ -431,7 +524,7 @@ function ItemForm({ existing, query }: { existing: PlanItem | null; query: Recor
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {
             setConfirmDelete(false)
-            void run(() => deletePlanItem(existing.id))
+            void run(() => deletePlanItem(existing.id), fromLoan ? leaveLoan : undefined)
           }}
         >
           {t('plan.form.deleteText')}

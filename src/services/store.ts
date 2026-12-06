@@ -9,6 +9,8 @@ import {
 import { setAmountFrom } from '../lib/amounts'
 import { isoOf, type IsoDate } from '../lib/date'
 import { RECORD_SCHEMAS } from '../lib/exchange'
+import { normalizeLoanRate } from '../lib/loan'
+import { canBeLoan } from '../lib/loanPlan'
 import { memberRemoval } from '../lib/members'
 import {
   HOUSEHOLD_ID,
@@ -22,6 +24,7 @@ import {
   type GoalEntry,
   type Household,
   type Kind,
+  type Loan,
   type Member,
   type MemberKind,
   type Occurrence,
@@ -161,7 +164,16 @@ export interface PlanItemInput {
   endDate: IsoDate | null
   setAside: boolean
   remindDays: number
+  /**
+   * Кредит для графіка погашення: борг на день і річна ставка; `null` — це не кредит.
+   * Зберігається лише для витрати з розкладом, для якого графік рахується (`canBeLoan`).
+   */
+  loan: Loan | null
 }
+
+/** Кредит у тому вигляді, в якому він лежить у базі: ставка без зайвих нулів. Неправильну ставку відхилить схема. */
+const storedLoan = (loan: Loan | null, kind: Kind, schedule: Schedule): Loan | null =>
+  loan && canBeLoan(kind, schedule) ? { balance: loan.balance, date: loan.date, rate: normalizeLoanRate(loan.rate) ?? loan.rate } : null
 
 /**
  * З якого дня платіж у плані: раніші дати за розкладом не очікуються, тож не стають простроченими.
@@ -191,6 +203,7 @@ export async function savePlanItem(input: PlanItemInput, id?: string): Promise<s
       rhythm: rhythmOf(schedule),
       endDate: schedule.unit === 'once' ? null : fields.endDate,
       setAside: fields.setAside && canSetAside(fields.kind, schedule),
+      loan: storedLoan(fields.loan, fields.kind, schedule),
     }
     if (!existing && amount === null) throw new Error('a new plan item needs an amount')
     const record = existing
@@ -201,6 +214,7 @@ export async function savePlanItem(input: PlanItemInput, id?: string): Promise<s
             // Вид платежу не змінюється: на нього вже можуть посилатися записи.
             kind: existing.kind,
             setAside: fields.setAside && canSetAside(existing.kind, schedule),
+            loan: storedLoan(fields.loan, existing.kind, schedule),
             amounts: amount === null ? existing.amounts : setAmountFrom(existing.amounts, amountFrom, amount),
             startDate: sameDates(existing.schedule, schedule) ? existing.startDate : planStart(schedule, today),
           },
@@ -227,6 +241,21 @@ export async function setPlanItemActive(id: string, active: boolean): Promise<vo
     if (!existing || existing.active === active) return
     const patch = active ? { active, startDate: planStart(existing.schedule, today) } : { active }
     await db.planItems.put(checked('planItems', updateRecord(existing, patch, stamp)))
+  })
+}
+
+/**
+ * Ставить платежу останню дату за розкладом: так план обрізають за графіком погашення кредиту.
+ * Дата має бути датою розкладу цього платежу, не ранішою за першу.
+ */
+export async function setPlanItemEnd(id: string, endDate: IsoDate): Promise<void> {
+  const stamp = await currentStamp()
+  await db.transaction('rw', db.planItems, async () => {
+    const existing = await db.planItems.get(id)
+    if (!existing || existing.deleted) throw new Error(`plan item ${id} not found`)
+    if (existing.schedule.unit === 'once' || endDate < existing.schedule.anchorDate) throw new Error('this end date does not fit the schedule')
+    if (existing.endDate === endDate) return
+    await db.planItems.put(checked('planItems', updateRecord(existing, { endDate }, stamp)))
   })
 }
 

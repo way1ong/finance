@@ -15,6 +15,7 @@ import {
   upgradeTablesToV3,
   upgradeTablesToV4,
   upgradeTablesToV5,
+  upgradeTablesToV6,
   type ExportFile,
 } from './exchange'
 import { generateFakeData } from './fakeData'
@@ -31,9 +32,19 @@ const file = buildExport(data.tables, meta)
 const clone = (): ExportFile => JSON.parse(serializeExport(file)) as ExportFile
 const parse = (value: unknown) => parseExport(typeof value === 'string' ? value : JSON.stringify(value))
 
-/** Таблиці такими, якими вони були у форматі 4: без сценаріїв «Що якби». */
-function toV4(tables: Tables): Omit<Tables, 'scenarios'> {
-  const { scenarios: _scenarios, ...rest } = tables
+type TablesV5 = Omit<Tables, 'planItems'> & { planItems: Omit<Tables['planItems'][number], 'loan'>[] }
+
+/** Таблиці такими, якими вони були у форматі 5: планові платежі ще не мають поля кредиту. */
+function toV5(tables: Tables): TablesV5 {
+  return { ...tables, planItems: tables.planItems.map(({ loan: _loan, ...item }) => item) }
+}
+
+/** Планові платежі старого файлу такими, якими їх бачить ця версія: жоден не є кредитом із графіком. */
+const withoutLoan = (rows: Tables['planItems']) => rows.map((item) => ({ ...item, loan: null }))
+
+/** Таблиці такими, якими вони були у форматі 4: ще й без сценаріїв «Що якби». */
+function toV4(tables: Tables): Omit<TablesV5, 'scenarios'> {
+  const { scenarios: _scenarios, ...rest } = toV5(tables)
   return rest
 }
 
@@ -183,6 +194,93 @@ describe('parseExport', () => {
   })
 })
 
+describe('файл формату 5', () => {
+  const old = buildLegacyExport(toV5(data.tables), 5, meta)
+
+  it('вигадані дані мають кредит із боргом, датою й ставкою', () => {
+    const loans = data.tables.planItems.filter((item) => item.loan !== null)
+    expect(loans.map((item) => item.name)).toEqual(['Кредит за авто'])
+    expect(loans[0]!.loan).toMatchObject({ date: '2026-10-01', rate: '9.9' })
+    expect(loans[0]!.loan!.balance).toBeGreaterThan(0)
+  })
+
+  it('копія перед оновленням має ті самі таблиці, а планові платежі — без поля кредиту', () => {
+    expect(old.formatVersion).toBe(5)
+    expect(Object.keys(old.tables).sort()).toEqual([...TABLE_NAMES].sort())
+    expect(old.tables.planItems!.length).toBeGreaterThan(0)
+    for (const item of old.tables.planItems!) expect(item).not.toHaveProperty('loan')
+  })
+
+  it('відкривається: жоден платіж не є кредитом, версії записів ті самі, решта без змін', () => {
+    const result = parse(old)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.file.formatVersion).toBe(FORMAT_VERSION)
+    expect(result.file.tables).toEqual({ ...data.tables, planItems: withoutLoan(data.tables.planItems) })
+    expect(result.file.tables.planItems.map((item) => item.rev)).toEqual(data.tables.planItems.map((item) => item.rev))
+  })
+
+  it('файл формату 6 без поля кредиту не добудовується', () => {
+    const result = parse({ ...old, formatVersion: 6 })
+    expect(!result.ok && result.reason).toBe('invalid')
+    if (!result.ok && result.reason === 'invalid') expect(result.issues.join('\n')).toMatch(/tables\.planItems\.0\.loan/)
+  })
+
+  it('upgradeTablesToV6 не чіпає вже оновлених платежів і чужих значень', () => {
+    const upgraded = upgradeTablesToV6(data.tables as unknown as Record<string, unknown>)
+    expect(upgraded.planItems).toEqual(data.tables.planItems)
+    expect(upgraded.transactions).toBe(data.tables.transactions)
+    expect(upgradeTablesToV6({ planItems: 'x' })).toEqual({ planItems: 'x' })
+    expect(upgradeTablesToV6({ members: [] })).toEqual({ members: [] })
+    expect(upgradeTablesToV6({ planItems: [null, { id: 'a' }, { id: 'b', loan: { balance: 1 } }] })).toEqual({
+      planItems: [null, { id: 'a', loan: null }, { id: 'b', loan: { balance: 1 } }],
+    })
+  })
+})
+
+describe('кредит у файлі', () => {
+  const withLoan = (loan: unknown): ExportFile => {
+    const copy = clone()
+    const item = copy.tables.planItems.find((p) => p.loan !== null)!
+    ;(item as { loan: unknown }).loan = loan
+    return copy
+  }
+  const good = { balance: 1_000_000, date: '2026-12-06', rate: '8.49' }
+  const issues = (loan: unknown) => {
+    const result = parse(withLoan(loan))
+    return !result.ok && result.reason === 'invalid' ? result.issues.join('\n') : null
+  }
+
+  it('файл із кредитом проходить перевірку й повертається таким самим', () => {
+    const result = parse(file)
+    expect(result.ok && result.file.tables.planItems).toEqual(data.tables.planItems)
+    const other = parse(withLoan(good))
+    expect(other.ok && other.file.tables.planItems.find((p) => p.loan !== null)!.loan).toEqual(good)
+    expect(parse(withLoan(null)).ok).toBe(true)
+    for (const rate of ['0', '100', '7.5', '0.0001', '12']) expect(issues({ ...good, rate })).toBeNull()
+  })
+
+  it('борг — ціле число, більше за нуль', () => {
+    for (const balance of [0, -1, 1000.5, '1000', null]) expect(issues({ ...good, balance })).toMatch(/planItems\.\d+\.loan\.balance/)
+  })
+
+  it('дата боргу — календарна', () => {
+    for (const date of ['2026-02-30', '06.12.2026', '', null]) expect(issues({ ...good, date })).toMatch(/planItems\.\d+\.loan\.date/)
+  })
+
+  it('ставка — десятковий рядок від 0 до 100 без зайвих нулів і коми', () => {
+    for (const rate of ['8,49', '8.490', '08.49', '-1', '100.01', '1.23456', '', 'abc', 8.49, null]) {
+      expect(issues({ ...good, rate })).toMatch(/planItems\.\d+\.loan\.rate/)
+    }
+  })
+
+  it('кредит без якогось поля відхиляється', () => {
+    expect(issues({ balance: 1, date: '2026-12-06' })).toMatch(/loan\.rate/)
+    expect(issues({ date: '2026-12-06', rate: '5' })).toMatch(/loan\.balance/)
+    expect(issues('yes')).toMatch(/planItems\.\d+\.loan/)
+  })
+})
+
 describe('файл формату 4', () => {
   const old = buildLegacyExport(toV4(data.tables), 4, meta)
 
@@ -214,7 +312,7 @@ describe('файл формату 4', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.file.formatVersion).toBe(FORMAT_VERSION)
-    expect(result.file.tables).toEqual({ ...data.tables, scenarios: [] })
+    expect(result.file.tables).toEqual({ ...data.tables, planItems: withoutLoan(data.tables.planItems), scenarios: [] })
   })
 
   it('файл формату 5 без таблиці сценаріїв не добудовується', () => {
@@ -350,7 +448,7 @@ describe('файл формату 3', () => {
     expect(result.file.tables.transactions.every((t) => t.goalId === null)).toBe(true)
     expect(result.file.tables.transactions).toEqual(withoutGoal(old.tables.transactions))
     expect(result.file.tables.transactions.map((t) => t.rev)).toEqual(data.tables.transactions.map((t) => t.rev))
-    expect(result.file.tables.planItems).toEqual(data.tables.planItems)
+    expect(result.file.tables.planItems).toEqual(withoutLoan(data.tables.planItems))
     expect(result.file.tables.budgets).toEqual(data.tables.budgets)
   })
 

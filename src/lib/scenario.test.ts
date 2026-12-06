@@ -105,6 +105,7 @@ describe('пункт «додати»', () => {
       setAside: false,
       remindDays: 3,
       active: true,
+      loan: null,
     })
   })
 
