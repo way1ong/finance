@@ -71,6 +71,8 @@ export type LocalSettingKey =
   | 'pin'
   /** Невдалі спроби ввести PIN поспіль і час останньої. */
   | 'pinAttempts'
+  /** Як читати виписки банків, які цей телефон уже бачив: колонки дати, суми й опису (`services/statement.ts`). */
+  | 'statementSetups'
 
 /** Власні фото для обоїв. Лише на цьому телефоні. */
 export interface WallpaperPhoto {

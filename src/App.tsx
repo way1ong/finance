@@ -25,6 +25,9 @@ import { PinScreen } from './screens/Pin'
 import { planScreen } from './screens/Plan'
 import { RecordForm } from './screens/RecordForm'
 import { Records } from './screens/Records'
+import { StatementScreen } from './screens/Statement'
+import { StatementColumnsScreen } from './screens/StatementColumns'
+import { StatementReviewScreen } from './screens/StatementReview'
 import { TypeFormScreen, TypesScreen } from './screens/Types'
 import { WallpaperScreen } from './screens/Wallpaper'
 
@@ -60,6 +63,8 @@ function moreScreen({ rest, query }: Route): ReactNode {
       return item === 'check' ? <BalanceCheckScreen id={sub} /> : <HouseholdScreen />
     case 'exchange':
       return item === 'import' ? <ImportScreen /> : item === 'password' ? <ExportPasswordScreen /> : <ExchangeScreen />
+    case 'statement':
+      return item === 'review' ? <StatementReviewScreen /> : item === 'columns' ? <StatementColumnsScreen /> : <StatementScreen />
     case 'pin':
       return <PinScreen />
     default:
@@ -74,7 +79,7 @@ function Shell() {
 
   let screen: ReactNode
   // Форма запису займає весь екран: нижні вкладки поступаються місцем клавіатурі суми.
-  // Імпорт теж: унизу стоїть «Застосувати», а вкладки не відводять від незавершеного вибору.
+  // Імпорт і перегляд виписки теж: унизу стоїть головна кнопка, а вкладки не відводять від незавершеного вибору.
   let fullScreen = false
   switch (route.tab) {
     case 'overview':
@@ -96,7 +101,8 @@ function Shell() {
       break
     case 'more':
       screen = moreScreen(route)
-      fullScreen = item === 'exchange' && route.rest[1] === 'import'
+      fullScreen =
+        (item === 'exchange' && route.rest[1] === 'import') || (item === 'statement' && (route.rest[1] === 'review' || route.rest[1] === 'columns'))
       break
   }
 

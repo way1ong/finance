@@ -78,6 +78,7 @@ export function More() {
           chevron
           onClick={() => navigate('more/exchange')}
         />
+        <ListRow icon="statement" label={t('more.statement')} detail={t('more.statementHint')} chevron onClick={() => navigate('more/statement')} />
         <ListRow icon="types" label={t('more.types')} chevron onClick={() => navigate('more/types')} />
         <ListRow
           icon="members"
