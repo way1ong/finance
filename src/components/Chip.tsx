@@ -69,12 +69,15 @@ interface DateChipProps {
   max?: string
 }
 
-/** Чип дати: дотик відкриває системний календар. */
+/** Чип дати: дотик відкриває системний календар. Стрілочка — та сама, що в чипів зі списком: видно, що це кнопка. */
 export function DateChip({ label, value, text, onChange, max }: DateChipProps) {
   return (
     <span className="chip chip-control">
       <span className="chip-emoji">📅</span>
       <span className="chip-text">{text}</span>
+      <span className="chip-caret" aria-hidden="true">
+        ▾
+      </span>
       <input
         type="date"
         aria-label={label}
